@@ -310,16 +310,12 @@ def _sanitize_unsupported_qualitative(raw: dict[str, Any], sources: list[dict[st
     for section in ("opportunities", "challenges"):
         findings = []
         for finding in market.get(section) or []:
-            if finding.get("evidence_status") in {"source_verified", "estimate"} and not _has_source_evidence(finding.get("source_ids"), sources):
-                finding = {
-                    "title": "Insufficient information",
-                    "description": "No source-linked evidence was available to support this finding.",
-                    "evidence_status": "insufficient_information",
-                    "source_ids": [],
-                    "confidence_level": None,
-                    "limitations": list(finding.get("limitations") or []) + ["Unsupported generated claim omitted."],
-                }
-                limitations.append(f"Unsupported qualitative {section} were downgraded to insufficient_information.")
+            if finding.get("evidence_status") == "source_verified" and not _has_source_evidence(finding.get("source_ids"), sources):
+                finding["evidence_status"] = "estimate"
+                finding["source_ids"] = []
+                limitations.append(f"Source-unverified qualitative {section} were labeled as estimates.")
+            elif finding.get("evidence_status") == "estimate":
+                finding["source_ids"] = []
             findings.append(finding)
         market[section] = findings
 
@@ -343,9 +339,14 @@ def _sanitize_unsupported_qualitative(raw: dict[str, Any], sources: list[dict[st
     differentiation = competitor.get("differentiation_assessment") or {}
     differentiation_status = differentiation.get("evidence_status", "insufficient_information")
     differentiation_supported = _has_source_evidence(differentiation.get("source_ids"), sources)
+    if differentiation_status == "source_verified" and not differentiation_supported:
+        differentiation["evidence_status"] = "estimate"
+        differentiation["source_ids"] = []
+        limitations.append("Source-unverified differentiation was labeled as an estimate.")
+    elif differentiation_status == "estimate":
+        differentiation["source_ids"] = []
     if (
         (differentiation.get("level", "unknown") != "unknown" and differentiation_status == "insufficient_information")
-        or (differentiation_status in {"source_verified", "estimate"} and not differentiation_supported)
     ):
         competitor["differentiation_assessment"] = {
             "level": "unknown",
@@ -381,12 +382,12 @@ def _sanitize_unsupported_qualitative(raw: dict[str, Any], sources: list[dict[st
             signal["rationale"] = "Insufficient source-linked evidence to classify this signal."
             signal["source_ids"] = []
             limitations.append(f"Unsupported {name} classification was changed to unknown.")
-        elif status in {"source_verified", "estimate"} and not _has_source_evidence(signal.get("source_ids"), sources):
-            signal["level"] = "unknown"
-            signal["rationale"] = "Insufficient source-linked evidence to classify this signal."
-            signal["evidence_status"] = "insufficient_information"
+        elif status == "source_verified" and not _has_source_evidence(signal.get("source_ids"), sources):
+            signal["evidence_status"] = "estimate"
             signal["source_ids"] = []
-            limitations.append(f"Unsupported {name} classification was changed to unknown.")
+            limitations.append(f"Source-unverified {name} classification was labeled as an estimate.")
+        elif status == "estimate":
+            signal["source_ids"] = []
     return list(dict.fromkeys(limitations))
 
 
@@ -571,12 +572,7 @@ def generate_market_analysis_v2(project: Any, project_id: int) -> MarketAnalysis
     submitted_competitors = project_data.get("known_competitors") or []
     if isinstance(submitted_competitors, str):
         submitted_competitors = [name.strip() for name in submitted_competitors.split(",") if name.strip()]
-    prompt = f"""Create a concise, useful qualitative project analysis using only the supplied project data.
-Do not use or imply external research. Treat every statement as user-provided or AI-generated and unverified.
-Do not invent market facts, figures, dates, trends, competitors, sources, citations, or evidence confidence.
-Return JSON with only these fields: market_summary, target_market_description, assumptions, missing_information.
-The two descriptions may synthesize the submitted problem, solution, customers, geography, and business model.
-List uncertainties and assumptions explicitly. Return empty strings/lists when inputs do not support a statement.
+    prompt = f"""Analyze this project from model knowledge in one JSON response. No external research or Search grounding is available. Label every model judgment estimate; never claim estimates are source_verified. Do not invent sources or numeric market facts. Include concise market_summary, target_market_description, assumptions, missing_information, and domain_signals. For each of technical_complexity, regulatory_exposure, operational_complexity, problem_clarity return level low/medium/high/unknown, rationale, evidence_status estimate. Use unknown only when you cannot make a useful judgment. Keep model estimates distinct from user inputs.
 
 Project data: {json.dumps(project_data, ensure_ascii=False)}"""
     try:
@@ -606,13 +602,16 @@ Project data: {json.dumps(project_data, ensure_ascii=False)}"""
                                     "saturation_level": "unknown", "competitors": [], "comparisons": [],
                                     "differentiation_assessment": {"level": "unknown", "rationale": "Insufficient external evidence.", "source_ids": [], "evidence_status": "insufficient_information"},
                                     "user_provided_competitors": submitted_competitors},
-            "domain_signals": {},
-            "quality_metadata": {"overall_confidence_level": "unknown", "evidence_coverage": "unknown",
+            "domain_signals": raw.get("domain_signals") or {},
+            "quality_metadata": {"overall_confidence_level": "low", "evidence_coverage": "unknown",
                                  "missing_information": list(dict.fromkeys((raw.get("missing_information") or []) + [
                                      "Externally verified market size and growth", "Verified competitor landscape",
                                      "Source-backed opportunities, challenges, and domain signals"])),
-                                 "assumptions": raw.get("assumptions") or [], "research_limitations": limitations, "sources": []},
+                                 "assumptions": raw.get("assumptions") or [], "research_limitations": ["No external research was performed; competitor, market and domain judgments are AI estimates from model knowledge."], "sources": []},
         }
+        raw_analysis = {"market_analysis": payload["market_analysis"], "competitor_analysis": payload["competitor_analysis"], "domain_signals": payload["domain_signals"]}
+        _sanitize_unsupported_qualitative(raw_analysis, [])
+        payload["market_analysis"], payload["competitor_analysis"], payload["domain_signals"] = raw_analysis["market_analysis"], raw_analysis["competitor_analysis"], raw_analysis["domain_signals"]
         result = MarketAnalysisV2.model_validate(payload)
         result.market_analysis.summary = ("AI-generated, unverified: " + summary) if summary else ""
         result.market_analysis.target_market_description = ("AI-generated, unverified: " + target) if target else ""
@@ -622,5 +621,14 @@ Project data: {json.dumps(project_data, ensure_ascii=False)}"""
             raise TimeoutError("Gemini analysis timed out.") from exc
         if isinstance(exc, APIError):
             raise
-        logger.exception("MarketAnalysisV2 extraction or validation failed")
-        raise RuntimeError("Market Analysis V2 generation failed.") from exc
+        logger.exception("MarketAnalysisV2 extraction or validation failed; returning empty ungrounded stub")
+        return MarketAnalysisV2(
+            project_id=project_id, generated_at=datetime.now(timezone.utc), model=model_name,
+            research_status="ungrounded", market_analysis=MarketAnalysisBlock(),
+            competitor_analysis=CompetitorAnalysisV2(status="unavailable", status_reason="Invalid model output."),
+            domain_signals=DomainSignals(),
+            quality_metadata=QualityMetadata(overall_confidence_level="low", research_limitations=[
+                "No external research was performed; competitor, market and domain judgments are AI estimates from model knowledge.",
+                "Gemini output was invalid; an empty analysis was returned.",
+            ]),
+        )

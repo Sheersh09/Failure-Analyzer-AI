@@ -208,6 +208,7 @@ def calculate_risk_v2(project, market_analysis: dict | None) -> RiskAssessmentV2
     tech_score = _signal_value(tech_signal)
     technical = _risk_category([("Milestone 1 technical complexity signal", tech_score, tech_signal.get("source_ids", []))], 1,
                                [] if tech_score is not None else ["Milestone 1 technical complexity evidence"])
+    technical.basis = "sourced" if tech_signal.get("evidence_status") == "source_verified" else "estimated" if tech_signal.get("evidence_status") == "estimate" else "user_provided" if tech_score is not None else "unknown"
 
     regulatory = signals.get("regulatory_exposure") or {}
     operations = signals.get("operational_complexity") or {}
@@ -217,6 +218,8 @@ def calculate_risk_v2(project, market_analysis: dict | None) -> RiskAssessmentV2
     ]
     operational = _risk_category(operational_factors, 2,
                                  [name for name, item in (("regulatory_exposure", regulatory), ("operational_complexity", operations)) if _signal_value(item) is None])
+    statuses = [item.get("evidence_status") for item in (regulatory, operations) if _signal_value(item) is not None]
+    operational.basis = "sourced" if statuses and all(status == "source_verified" for status in statuses) else "estimated" if "estimate" in statuses else "user_provided" if statuses else "unknown"
 
     stage_map = {"Idea": 80, "Prototype": 65, "MVP": 45, "Live": 30, "Revenue": 20}
     commitment_map = {"Full-time": 25, "Part-time": 55, "Student": 65}
