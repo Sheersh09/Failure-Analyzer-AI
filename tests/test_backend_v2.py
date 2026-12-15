@@ -17,7 +17,7 @@ from models import (
     Project,
     ProjectAssessmentV2,
 )
-from routers import assessments
+from routers import analysis, assessments
 from services.ai_models import AssessmentV2
 
 
@@ -49,6 +49,7 @@ def setup():
     project_id = project.id
     app = FastAPI()
     app.include_router(assessments.router)
+    app.include_router(analysis.router)
 
     def override_db():
         yield session
@@ -385,3 +386,19 @@ def test_assessment_report_requires_a_saved_v2_assessment(setup):
 
     assert response.status_code == 404
     assert "Generate an Assessment V2" in response.json()["detail"]
+
+
+def test_unavailable_market_analysis_is_saved_as_failed(setup, monkeypatch):
+    from types import SimpleNamespace
+    from services.gemini_service import _empty_analysis
+
+    client, session, project_id = setup
+    monkeypatch.setattr(analysis, "ProjectCreate", lambda **kwargs: SimpleNamespace(**kwargs))
+    monkeypatch.setattr(analysis, "generate_market_analysis_v2",
+                        lambda _project, pid: _empty_analysis(pid, "mock", [], "Invalid output."))
+
+    response = client.post(f"/projects/{project_id}/market-analysis")
+
+    assert response.status_code == 502
+    saved = session.query(MarketAnalysis).filter_by(project_id=project_id).one()
+    assert saved.status == "failed" and saved.analysis_json is None

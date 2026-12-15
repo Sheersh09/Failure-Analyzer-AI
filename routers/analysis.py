@@ -161,6 +161,12 @@ def analyse_market(
             detail=message,
         ) from exc
 
+    if validated.research_status == "unavailable":
+        # Gemini returned invalid output twice; keep the attempt as failed, not as an empty "complete" analysis.
+        message = "AI analysis returned invalid output. Please try again."
+        mark_analysis_failed(db, db_analysis, message)
+        raise HTTPException(status_code=502, detail=message)
+
     db_analysis.status = "complete"
     db_analysis.model_used = validated.model
     db_analysis.analysis_json = result
