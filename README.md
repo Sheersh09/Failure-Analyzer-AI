@@ -134,7 +134,7 @@ frontend/       Streamlit dashboard and views
 routers/        FastAPI route handlers
 services/       Analysis, scoring, generation, and agent workflows
 migrations/     Versioned PostgreSQL schema changes
-docs/           Integration notes and scoring rubric
+docs/           Team handoff and scoring rubric
 tests/          Pytest suite
 main.py         FastAPI application and startup
 models.py       SQLAlchemy project and analysis models
@@ -144,7 +144,7 @@ schemas*.py     Request and response models
 ## Further reading
 
 - Interactive API reference: [`/docs`](http://127.0.0.1:8000/docs) when the API is running
-- [AI integration notes](docs/AI_INTEGRATION.md)
+- [Team handoff and remaining work](docs/handoff.md)
 - [Scoring rubric](docs/SCORING_RUBRIC_V1.md)
 - [Database migration guide](migrations/README.md)
 
