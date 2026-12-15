@@ -88,6 +88,11 @@ def build_assessment_data(
 
 @router.post(
     "/projects/{project_id}/recommendations-mitigations",
+    responses={
+        503: {
+            "description": "AI service is temporarily unavailable",
+        },
+    },
 )
 def generate_project_ai_analysis(
     project_id: int,
@@ -184,6 +189,20 @@ def generate_project_ai_analysis(
         RecommendationServiceError,
         MitigationServiceError,
     ) as error:
+        if error.status_code == 503:
+            logger.warning(
+                "AI service unavailable for project %d: %s",
+                project_id,
+                error.kind,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "AI service is temporarily unavailable. "
+                    "Please try again later."
+                ),
+            ) from error
+
         if error.kind == "timeout":
             status_code = 504
         elif error.kind in {
