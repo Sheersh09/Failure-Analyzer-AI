@@ -75,6 +75,7 @@ class MarketSizeV2(BaseModel):
     cagr_pct: float | None = None
     cagr_period: str | None = None
     cagr_source_ids: list[str] = Field(default_factory=list)
+    cagr_evidence_status: Literal["source_verified", "estimate", "insufficient_information"] = "insufficient_information"
 
 
 class GrowthTrendsV2(BaseModel):
@@ -225,8 +226,11 @@ class MarketAnalysisV2(BaseModel):
                 if isinstance(value, MarketEstimate) and value.value is not None:
                     if value.value_low is not None and value.value_low > value.value or value.value_high is not None and value.value > value.value_high:
                         raise ValueError("Market estimate bounds must contain value")
-                if isinstance(value, MarketSizeV2) and value.cagr_pct is not None and (not value.cagr_period or not value.cagr_source_ids):
-                    raise ValueError("CAGR requires a period and source references")
+                if isinstance(value, MarketSizeV2) and value.cagr_pct is not None:
+                    if not value.cagr_period or value.cagr_evidence_status == "insufficient_information":
+                        raise ValueError("CAGR requires a period and evidence status")
+                    if value.cagr_evidence_status == "source_verified" and not value.cagr_source_ids:
+                        raise ValueError("source_verified CAGR requires source references")
                 if isinstance(value, DifferentiationAssessment) and value.level != "unknown" and value.evidence_status == "source_verified" and not value.source_ids:
                     raise ValueError("Differentiation classifications require source references")
                 if isinstance(value, GrowthObservation) and any(

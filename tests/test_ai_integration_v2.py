@@ -374,6 +374,27 @@ def test_market_estimates_are_independently_nullable_and_usd_only_is_determinist
     assert MarketAnalysisV2 is not None
 
 
+def test_market_estimate_allows_unreferenced_estimates_and_low_high_bounds():
+    from services.ai_models import MarketEstimate
+    estimate = MarketEstimate(value=50, value_low=40, value_high=60, currency="INR",
+                              methodology="target customers x yearly price x adoption share",
+                              evidence_status="estimate")
+    assert estimate.value_low == 40 and estimate.source_ids == []
+
+
+def test_market_size_guard_nulls_invalid_values_without_raising():
+    raw = {"market_analysis": {"market_size": {
+        "tam": {"value": 100, "currency": "USD", "methodology": "bottom-up", "evidence_status": "estimate"},
+        "sam": {"value": 50, "currency": "USD", "methodology": "bottom-up", "evidence_status": "estimate"},
+        "som": {"value": 20, "currency": "USD", "methodology": "bottom-up", "evidence_status": "estimate"},
+        "cagr_pct": 45, "cagr_period": None,
+    }}}
+    limitations = gemini_service._guard_market_size(raw)
+    assert raw["market_analysis"]["market_size"]["som"]["value"] is None
+    assert raw["market_analysis"]["market_size"]["cagr_pct"] is None
+    assert len(limitations) == 2
+
+
 def test_scoring_missing_new_inputs_stays_unknown():
     project = SimpleNamespace(project_type="Startup", budget=1000, budget_currency="USD", runway_months=None)
     result = feasibility.calculate_risk_v2(project, None)
