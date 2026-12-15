@@ -337,7 +337,8 @@ def generate_json(
     re-raised unchanged so callers can classify them.
     """
     client = client or get_client()
-    config = {"response_mime_type": "application/json", "max_output_tokens": max_output_tokens}
+    # temperature 0 keeps labels (levels, saturation, differentiation) stable across re-runs of the same project.
+    config = {"response_mime_type": "application/json", "max_output_tokens": max_output_tokens, "temperature": 0}
     if schema is not None:
         config["response_json_schema"] = schema
     last_error: Exception | None = None

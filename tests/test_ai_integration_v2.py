@@ -163,6 +163,7 @@ def test_market_generation_is_ungrounded_and_preserves_project_facts(monkeypatch
     result = gemini_service.generate_market_analysis_v2(project, 8)
     config = client.models.calls[0]["config"].model_dump(exclude_none=True)
     assert "tools" not in config and config["response_json_schema"] == gemini_service.MARKET_ANALYSIS_SCHEMA
+    assert config["temperature"] == 0
     assert "Not known yet" not in client.models.calls[0]["contents"]
     assert result.research_status == "ungrounded"
     assert result.quality_metadata.sources == []
@@ -887,6 +888,7 @@ def test_swot_v2_drops_invalid_points_and_cuts_to_five(monkeypatch):
     assert len(result["strengths"]) == 5 and len(result["threats"]) == 3
     assert "status" not in result
     assert client.models.calls[0]["config"].response_json_schema == swot_service.SWOT_V2_SCHEMA
+    assert client.models.calls[0]["config"].temperature == 0
     assert "Not known yet" not in client.models.calls[0]["contents"]
 
 
