@@ -22,6 +22,10 @@ from services.ai_models import (
 logger = logging.getLogger(__name__)
 load_dotenv()
 
+MAX_SOM_SHARE_OF_SAM = 0.20
+MIN_CAGR_PCT = -10
+MAX_CAGR_PCT = 40
+
 _client: genai.Client | None = None
 _research_client: genai.Client | None = None
 
@@ -310,26 +314,30 @@ def _sanitize_unsupported_qualitative(raw: dict[str, Any], sources: list[dict[st
     for section in ("opportunities", "challenges"):
         findings = []
         for finding in market.get(section) or []:
-            if finding.get("evidence_status") in {"source_verified", "estimate"} and not _has_source_evidence(finding.get("source_ids"), sources):
-                finding = {
-                    "title": "Insufficient information",
-                    "description": "No source-linked evidence was available to support this finding.",
-                    "evidence_status": "insufficient_information",
-                    "source_ids": [],
-                    "confidence_level": None,
-                    "limitations": list(finding.get("limitations") or []) + ["Unsupported generated claim omitted."],
-                }
-                limitations.append(f"Unsupported qualitative {section} were downgraded to insufficient_information.")
+            if finding.get("evidence_status") == "source_verified" and not _has_source_evidence(finding.get("source_ids"), sources):
+                finding["evidence_status"] = "estimate"
+                finding["source_ids"] = []
+                limitations.append(f"Source-unverified qualitative {section} were labeled as estimates.")
+            elif finding.get("evidence_status") == "estimate":
+                finding["source_ids"] = []
             findings.append(finding)
         market[section] = findings
 
     competitor = raw.setdefault("competitor_analysis", {})
     verified_competitors = []
     for item in competitor.get("competitors") or []:
-        if not _has_source_evidence(item.get("source_ids"), sources):
-            limitations.append("Competitor claims without source-linked grounding excerpts were omitted.")
-            continue
-        verified_competitors.append(item)
+        item["market_share_pct"] = item["estimated_revenue"] = item["growth_rate_pct"] = None
+        item["comparisons"] = []
+        if item.get("verification_status") == "unverified":
+            item["source_ids"] = []
+            verified_competitors.append(item)
+        elif _has_source_evidence(item.get("source_ids"), sources):
+            verified_competitors.append(item)
+        else:
+            item["verification_status"] = "unverified"
+            item["source_ids"] = []
+            verified_competitors.append(item)
+            limitations.append("Competitors without registered sources were labeled unverified.")
     competitor["competitors"] = verified_competitors
 
     comparisons = []
@@ -343,9 +351,14 @@ def _sanitize_unsupported_qualitative(raw: dict[str, Any], sources: list[dict[st
     differentiation = competitor.get("differentiation_assessment") or {}
     differentiation_status = differentiation.get("evidence_status", "insufficient_information")
     differentiation_supported = _has_source_evidence(differentiation.get("source_ids"), sources)
+    if differentiation_status == "source_verified" and not differentiation_supported:
+        differentiation["evidence_status"] = "estimate"
+        differentiation["source_ids"] = []
+        limitations.append("Source-unverified differentiation was labeled as an estimate.")
+    elif differentiation_status == "estimate":
+        differentiation["source_ids"] = []
     if (
         (differentiation.get("level", "unknown") != "unknown" and differentiation_status == "insufficient_information")
-        or (differentiation_status in {"source_verified", "estimate"} and not differentiation_supported)
     ):
         competitor["differentiation_assessment"] = {
             "level": "unknown",
@@ -367,8 +380,10 @@ def _sanitize_unsupported_qualitative(raw: dict[str, Any], sources: list[dict[st
         if competitor.get("status") in {"found", "partial"}:
             competitor["status"] = "insufficient"
             competitor["status_reason"] = "No source-linked competitor findings were available."
-    if not supported_competitor:
-        competitor["saturation_level"] = "unknown"
+    if competitor.get("saturation_evidence_status") == "source_verified" and not supported_competitor:
+        competitor["saturation_evidence_status"] = "estimate"
+        competitor["saturation_level"] = competitor.get("saturation_level", "unknown")
+        limitations.append("Source-unverified saturation was labeled as an estimate.")
 
     signals = raw.setdefault("domain_signals", {})
     for name, signal in signals.items():
@@ -381,12 +396,12 @@ def _sanitize_unsupported_qualitative(raw: dict[str, Any], sources: list[dict[st
             signal["rationale"] = "Insufficient source-linked evidence to classify this signal."
             signal["source_ids"] = []
             limitations.append(f"Unsupported {name} classification was changed to unknown.")
-        elif status in {"source_verified", "estimate"} and not _has_source_evidence(signal.get("source_ids"), sources):
-            signal["level"] = "unknown"
-            signal["rationale"] = "Insufficient source-linked evidence to classify this signal."
-            signal["evidence_status"] = "insufficient_information"
+        elif status == "source_verified" and not _has_source_evidence(signal.get("source_ids"), sources):
+            signal["evidence_status"] = "estimate"
             signal["source_ids"] = []
-            limitations.append(f"Unsupported {name} classification was changed to unknown.")
+            limitations.append(f"Source-unverified {name} classification was labeled as an estimate.")
+        elif status == "estimate":
+            signal["source_ids"] = []
     return list(dict.fromkeys(limitations))
 
 
@@ -475,14 +490,15 @@ def normalize_market_estimate(raw: dict[str, Any] | None, sources: list[dict[str
     valid_currency = isinstance(currency, str) and len(currency) == 3 and currency.isascii() and currency.isalpha() and currency.upper() == currency
     if value is not None and (
         isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0
-        or not valid_currency or not methodology or not source_ids
-        or evidence_status == "insufficient_information" or not source_supported
+        or not valid_currency or not methodology
+        or (evidence_status == "source_verified" and not source_ids)
+        or evidence_status == "insufficient_information" or (bool(source_ids) and not source_supported)
     ):
         limitations.append("Market-size value omitted because currency, methodology, evidence status, and source references were incomplete or invalid.")
         value = None
-    if sources is not None and evidence_status in {"source_verified", "estimate"} and not source_supported:
-        limitations.append("Evidence status changed to insufficient_information because no supporting grounding excerpt was available.")
-        evidence_status = "insufficient_information"
+    if sources is not None and evidence_status == "source_verified" and not source_supported:
+        limitations.append("Source-unverified market estimate was labeled as an estimate.")
+        evidence_status = "estimate"
         source_ids = []
     if currency is not None and not valid_currency:
         limitations.append("Currency omitted because it was not an uppercase three-letter code.")
@@ -491,7 +507,7 @@ def normalize_market_estimate(raw: dict[str, Any] | None, sources: list[dict[str
     if value is not None and currency and currency != "USD":
         limitations.append("USD conversion unavailable: no configured FX source.")
     return MarketEstimate(
-        **{key: raw.get(key) for key in ("currency", "geography", "period", "methodology", "confidence_level") if key in raw},
+        **{key: raw.get(key) for key in ("currency", "geography", "period", "methodology", "confidence_level", "value_low", "value_high") if key in raw},
         evidence_status=evidence_status,
         source_ids=source_ids,
         value=value,
@@ -500,16 +516,60 @@ def normalize_market_estimate(raw: dict[str, Any] | None, sources: list[dict[str
     )
 
 
+def _guard_market_size(raw: dict[str, Any]) -> list[str]:
+    size = (raw.get("market_analysis") or {}).setdefault("market_size", {})
+    limitations = []
+    estimates = {name: size.get(name) for name in ("tam", "sam", "som")}
+    values = {name: item.get("value") for name, item in estimates.items() if isinstance(item, dict)}
+    for name, estimate in estimates.items():
+        if not isinstance(estimate, dict):
+            continue
+        estimate["confidence_level"] = "low"
+        value = estimate.get("value")
+        low, high = estimate.get("value_low"), estimate.get("value_high")
+        if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0):
+            estimate["value"] = None
+            limitations.append(f"{name.upper()} omitted because market size must be positive.")
+        elif value is not None and (
+            low is not None and (isinstance(low, bool) or not isinstance(low, (int, float)) or low > value)
+            or high is not None and (isinstance(high, bool) or not isinstance(high, (int, float)) or high < value)
+        ):
+            estimate["value"] = None
+            limitations.append(f"{name.upper()} omitted because value bounds did not contain the estimate.")
+    values = {name: item.get("value") for name, item in estimates.items() if isinstance(item, dict)}
+    if all(isinstance(values.get(name), (int, float)) and not isinstance(values.get(name), bool) for name in ("tam", "sam")) and values["tam"] < values["sam"]:
+        estimates["tam"]["value"] = None
+        limitations.append("TAM omitted because TAM must be at least SAM.")
+    if all(isinstance(values.get(name), (int, float)) and not isinstance(values.get(name), bool) for name in ("sam", "som")) and values["sam"] < values["som"]:
+        estimates["sam"]["value"] = None
+        limitations.append("SAM omitted because SAM must be at least SOM.")
+    if all(isinstance(values.get(name), (int, float)) and not isinstance(values.get(name), bool) for name in ("sam", "som")) and values["som"] > MAX_SOM_SHARE_OF_SAM * values["sam"]:
+        estimates["som"]["value"] = None
+        limitations.append("SOM omitted because SOM exceeds 20% of SAM.")
+    cagr = size.get("cagr_pct")
+    if cagr is not None and (not isinstance(cagr, (int, float)) or isinstance(cagr, bool) or not MIN_CAGR_PCT <= cagr <= MAX_CAGR_PCT or not size.get("cagr_period")):
+        size["cagr_pct"] = size["cagr_period"] = None
+        size["cagr_source_ids"] = []
+        size["cagr_evidence_status"] = "insufficient_information"
+        limitations.append("CAGR omitted because it must be between -10% and 40% and include a period.")
+    return limitations
+
+
 def _sanitize_unsupported_numbers(raw: dict[str, Any], sources: list[dict[str, Any]]) -> list[str]:
     limitations: list[str] = []
     market = raw.setdefault("market_analysis", {})
     size = market.setdefault("market_size", {})
+    for name in ("tam", "sam", "som"):
+        estimate = size.get(name)
+        if isinstance(estimate, dict) and estimate.get("evidence_status") == "source_verified" and not estimate.get("source_ids"):
+            estimate["evidence_status"] = "estimate"
+            estimate["source_ids"] = []
+            limitations.append(f"Source-unverified {name.upper()} was labeled as an estimate.")
     cagr_refs = size.get("cagr_source_ids") or []
-    if size.get("cagr_pct") is not None and not _has_source_evidence(cagr_refs, sources):
-        size["cagr_pct"] = None
-        size["cagr_period"] = None
+    if size.get("cagr_pct") is not None and size.get("cagr_evidence_status") == "source_verified" and not _has_source_evidence(cagr_refs, sources):
+        size["cagr_evidence_status"] = "estimate"
         size["cagr_source_ids"] = []
-        limitations.append("CAGR omitted because no source-linked grounding excerpt supported the value.")
+        limitations.append("Source-unverified CAGR was labeled as an estimate.")
 
     growth = market.setdefault("growth_trends", {})
     observations = growth.get("yearly_series") or []
@@ -535,12 +595,11 @@ def _sanitize_unsupported_numbers(raw: dict[str, Any], sources: list[dict[str, A
     supported_market_years = {
         item.get("year") for item in supported_observations if item.get("market_size") is not None
     }
-    if growth.get("trend_direction", "unknown") != "unknown" and not (
-        supported_growth_rates or len(supported_market_years) > 1
-    ):
-        growth["trend_direction"] = "unknown"
-        growth["summary"] = ""
-        limitations.append("Growth direction omitted because the retrieved observations did not support a trend.")
+    if growth.get("evidence_status") == "source_verified" and not (supported_growth_rates or len(supported_market_years) > 1):
+        growth["evidence_status"] = "estimate"
+        growth["yearly_series"] = []
+        limitations.append("Source-unverified growth direction was labeled as an estimate.")
+    growth["yearly_series"] = []  # Numeric observations remain source-only.
 
     competitors = (raw.get("competitor_analysis") or {}).get("competitors") or []
     for competitor in competitors:
@@ -551,6 +610,7 @@ def _sanitize_unsupported_numbers(raw: dict[str, Any], sources: list[dict[str, A
             competitor["estimated_revenue"] = None
             competitor["growth_rate_pct"] = None
             limitations.append(f"Unsupported numerical metrics for competitor {competitor.get('name', '')} were omitted.")
+    limitations.extend(_guard_market_size(raw))
     return list(dict.fromkeys(limitations))
 
 
@@ -571,12 +631,7 @@ def generate_market_analysis_v2(project: Any, project_id: int) -> MarketAnalysis
     submitted_competitors = project_data.get("known_competitors") or []
     if isinstance(submitted_competitors, str):
         submitted_competitors = [name.strip() for name in submitted_competitors.split(",") if name.strip()]
-    prompt = f"""Create a concise, useful qualitative project analysis using only the supplied project data.
-Do not use or imply external research. Treat every statement as user-provided or AI-generated and unverified.
-Do not invent market facts, figures, dates, trends, competitors, sources, citations, or evidence confidence.
-Return JSON with only these fields: market_summary, target_market_description, assumptions, missing_information.
-The two descriptions may synthesize the submitted problem, solution, customers, geography, and business model.
-List uncertainties and assumptions explicitly. Return empty strings/lists when inputs do not support a statement.
+    prompt = f"""Analyze this project from model knowledge in one JSON response. No external research or Search grounding is available. Label every model judgment estimate; never claim estimates are source_verified. Estimate TAM, SAM and SOM bottom-up: target customers x yearly price x adoption share. Put the explicit formula, assumptions and limitations in methodology and limitations; return currency INR for India-focused projects and USD otherwise, and include value_low/value_high ranges. Respect TAM >= SAM >= SOM > 0 and SOM <= 20% of SAM. CAGR, if supplied, must include a period and be between -10 and 40. Confidence must be low. Never invent competitor numbers or yearly numeric observations. Include market_analysis with summary, target_market_description, market_size, growth_trends (trend_direction, evidence_status estimate, summary, yearly_series empty), opportunities and challenges as estimate findings; competitor_analysis with saturation_level and saturation_evidence_status estimate, differentiation_assessment (level, rationale, evidence_status estimate), and competitors; plus domain_signals. For each of technical_complexity, regulatory_exposure, operational_complexity, problem_clarity return level low/medium/high/unknown, rationale, evidence_status estimate. Name at most five real, well-known competitors only when confident they exist; set verification_status unverified, and leave all numeric metrics null. If no specific competitors are known, set status insufficient and explain that specifically, with indirect category alternatives as INDIRECT entries. Keep comparisons empty. Provide estimates instead of unknown when useful; keep model estimates distinct from user inputs.
 
 Project data: {json.dumps(project_data, ensure_ascii=False)}"""
     try:
@@ -588,8 +643,8 @@ Project data: {json.dumps(project_data, ensure_ascii=False)}"""
         if not response.text:
             raise ValueError("Gemini returned an empty project analysis")
         raw = json.loads(response.text)
-        summary = str(raw.get("market_summary") or "").strip()
-        target = str(raw.get("target_market_description") or "").strip()
+        summary = str(raw.get("market_summary") or (raw.get("market_analysis") or {}).get("summary") or "").strip()
+        target = str(raw.get("target_market_description") or (raw.get("market_analysis") or {}).get("target_market_description") or "").strip()
         limitations = ["AI-generated from submitted project information; not externally researched or independently verified."]
         payload = {
             "schema_version": "2.0", "project_id": project_id,
@@ -606,13 +661,31 @@ Project data: {json.dumps(project_data, ensure_ascii=False)}"""
                                     "saturation_level": "unknown", "competitors": [], "comparisons": [],
                                     "differentiation_assessment": {"level": "unknown", "rationale": "Insufficient external evidence.", "source_ids": [], "evidence_status": "insufficient_information"},
                                     "user_provided_competitors": submitted_competitors},
-            "domain_signals": {},
-            "quality_metadata": {"overall_confidence_level": "unknown", "evidence_coverage": "unknown",
+            "domain_signals": raw.get("domain_signals") or {},
+            "quality_metadata": {"overall_confidence_level": "low", "evidence_coverage": "unknown",
                                  "missing_information": list(dict.fromkeys((raw.get("missing_information") or []) + [
                                      "Externally verified market size and growth", "Verified competitor landscape",
                                      "Source-backed opportunities, challenges, and domain signals"])),
-                                 "assumptions": raw.get("assumptions") or [], "research_limitations": limitations, "sources": []},
+                                 "assumptions": raw.get("assumptions") or [], "research_limitations": ["No external research was performed; competitor, market and domain judgments are AI estimates from model knowledge."], "sources": []},
         }
+        for section in ("market_analysis", "competitor_analysis", "domain_signals"):
+            if isinstance(raw.get(section), dict):
+                payload[section].update(raw[section])
+        payload["competitor_analysis"]["user_provided_competitors"] = submitted_competitors
+        competitors = payload["competitor_analysis"].get("competitors") or []
+        payload["competitor_analysis"]["competitors"] = competitors[:5]
+        if not competitors:
+            payload["competitor_analysis"].update({
+                "status": "insufficient",
+                "status_reason": "Specific competitors could not be identified from model knowledge",
+                "competitors": [{"name": "Spreadsheets and messaging apps as the current workaround",
+                                 "competitor_type": "INDIRECT", "verification_status": "unverified"}],
+            })
+        payload["quality_metadata"]["overall_confidence_level"] = "low"
+        raw_analysis = {"market_analysis": payload["market_analysis"], "competitor_analysis": payload["competitor_analysis"], "domain_signals": payload["domain_signals"]}
+        _sanitize_unsupported_qualitative(raw_analysis, [])
+        payload["quality_metadata"]["research_limitations"].extend(_sanitize_unsupported_numbers(raw_analysis, []))
+        payload["market_analysis"], payload["competitor_analysis"], payload["domain_signals"] = raw_analysis["market_analysis"], raw_analysis["competitor_analysis"], raw_analysis["domain_signals"]
         result = MarketAnalysisV2.model_validate(payload)
         result.market_analysis.summary = ("AI-generated, unverified: " + summary) if summary else ""
         result.market_analysis.target_market_description = ("AI-generated, unverified: " + target) if target else ""
@@ -622,5 +695,14 @@ Project data: {json.dumps(project_data, ensure_ascii=False)}"""
             raise TimeoutError("Gemini analysis timed out.") from exc
         if isinstance(exc, APIError):
             raise
-        logger.exception("MarketAnalysisV2 extraction or validation failed")
-        raise RuntimeError("Market Analysis V2 generation failed.") from exc
+        logger.exception("MarketAnalysisV2 extraction or validation failed; returning empty ungrounded stub")
+        return MarketAnalysisV2(
+            project_id=project_id, generated_at=datetime.now(timezone.utc), model=model_name,
+            research_status="ungrounded", market_analysis=MarketAnalysisBlock(),
+            competitor_analysis=CompetitorAnalysisV2(status="unavailable", status_reason="Invalid model output."),
+            domain_signals=DomainSignals(),
+            quality_metadata=QualityMetadata(overall_confidence_level="low", research_limitations=[
+                "No external research was performed; competitor, market and domain judgments are AI estimates from model knowledge.",
+                "Gemini output was invalid; an empty analysis was returned.",
+            ]),
+        )

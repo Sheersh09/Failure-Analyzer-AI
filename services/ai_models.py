@@ -22,6 +22,8 @@ class SourceReference(BaseModel):
 
 class MarketEstimate(BaseModel):
     value: float | None = Field(default=None, ge=0)
+    value_low: float | None = Field(default=None, ge=0)
+    value_high: float | None = Field(default=None, ge=0)
     currency: str | None = None
     value_usd: float | None = None
     geography: str | None = None
@@ -61,8 +63,8 @@ class EvidenceFinding(BaseModel):
 
     @model_validator(mode="after")
     def supported_findings_need_sources(self):
-        if self.evidence_status in {"source_verified", "estimate"} and not self.source_ids:
-            raise ValueError("Supported findings require source references")
+        if self.evidence_status == "source_verified" and not self.source_ids:
+            raise ValueError("source_verified findings require source references")
         return self
 
 
@@ -73,17 +75,35 @@ class MarketSizeV2(BaseModel):
     cagr_pct: float | None = None
     cagr_period: str | None = None
     cagr_source_ids: list[str] = Field(default_factory=list)
+    cagr_evidence_status: Literal["source_verified", "estimate", "insufficient_information"] = "insufficient_information"
+
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_legacy_cagr_status(cls, value):
+        if isinstance(value, dict) and value.get("cagr_pct") is not None and "cagr_evidence_status" not in value:
+            value = {**value, "cagr_evidence_status": "source_verified" if value.get("cagr_source_ids") else "insufficient_information"}
+        return value
 
 
 class GrowthTrendsV2(BaseModel):
     trend_direction: Literal["declining", "stagnant", "moderate_growth", "high_growth", "unknown"] = "unknown"
     yearly_series: list[GrowthObservation] = Field(default_factory=list)
     summary: str = ""
+    evidence_status: Literal["source_verified", "estimate", "insufficient_information"] = "insufficient_information"
+
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_legacy_trend_status(cls, value):
+        if isinstance(value, dict) and value.get("trend_direction", "unknown") != "unknown" and "evidence_status" not in value:
+            value = {**value, "evidence_status": "source_verified" if any(item.get("source_ids") for item in value.get("yearly_series", [])) else "insufficient_information"}
+        return value
 
     @model_validator(mode="after")
     def classified_trend_needs_references(self):
-        if self.trend_direction != "unknown" and not any(item.source_ids for item in self.yearly_series):
-            raise ValueError("Classified growth trends require source references")
+        if self.trend_direction != "unknown" and self.evidence_status == "insufficient_information":
+            raise ValueError("Classified growth trends require evidence status")
+        if self.evidence_status == "source_verified" and not any(item.source_ids for item in self.yearly_series):
+            raise ValueError("source_verified growth trends require source references")
         return self
 
 
@@ -135,8 +155,8 @@ class DifferentiationAssessment(BaseModel):
     def supported_differentiation_needs_sources(self):
         if self.level != "unknown" and self.evidence_status == "insufficient_information":
             raise ValueError("Unsupported differentiation must remain unknown")
-        if self.evidence_status in {"source_verified", "estimate"} and not self.source_ids:
-            raise ValueError("Supported differentiation requires source references")
+        if self.level != "unknown" and not self.rationale.strip():
+            raise ValueError("Classified differentiation requires a rationale")
         return self
 
 
@@ -144,14 +164,25 @@ class CompetitorAnalysisV2(BaseModel):
     status: Literal["found", "partial", "insufficient", "unavailable"] = "unavailable"
     status_reason: str = ""
     saturation_level: Literal["low", "moderate", "high", "oversaturated", "unknown"] = "unknown"
+    saturation_evidence_status: Literal["source_verified", "estimate", "insufficient_information"] = "insufficient_information"
     competitors: list[Competitor] = Field(default_factory=list)
     comparisons: list[CompetitorComparison] = Field(default_factory=list)
     differentiation_assessment: DifferentiationAssessment = Field(default_factory=DifferentiationAssessment)
     user_provided_competitors: list[str] = Field(default_factory=list)
 
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_legacy_saturation_status(cls, value):
+        if isinstance(value, dict) and value.get("saturation_level", "unknown") != "unknown" and "saturation_evidence_status" not in value:
+            sourced = any(item.get("verification_status") in {"verified", "partially_verified"} and item.get("source_ids") for item in value.get("competitors", []))
+            value = {**value, "saturation_evidence_status": "source_verified" if sourced else "insufficient_information"}
+        return value
+
     @model_validator(mode="after")
     def saturation_needs_competitor_evidence(self):
-        if self.saturation_level != "unknown" and not any(
+        if self.saturation_level != "unknown" and self.saturation_evidence_status == "insufficient_information":
+            raise ValueError("Saturation classifications require evidence status")
+        if self.saturation_evidence_status == "source_verified" and not any(
             item.verification_status in {"verified", "partially_verified"} and item.source_ids
             for item in self.competitors
         ):
@@ -172,8 +203,8 @@ class DomainSignal(BaseModel):
                 raise ValueError("Unsupported domain signals must remain unknown")
             if not self.rationale.strip():
                 raise ValueError("Classified domain signals require a rationale")
-        if self.evidence_status in {"source_verified", "estimate"} and not self.source_ids:
-            raise ValueError("Supported domain signals require source references")
+        if self.evidence_status == "source_verified" and not self.source_ids:
+            raise ValueError("source_verified domain signals require source references")
         return self
 
 
@@ -210,17 +241,25 @@ class MarketAnalysisV2(BaseModel):
         def check(value):
             if isinstance(value, BaseModel):
                 if isinstance(value, MarketEstimate) and value.value is not None:
-                    if not value.currency or not value.methodology or value.evidence_status == "insufficient_information" or not value.source_ids:
-                        raise ValueError("Market estimates require currency, methodology, evidence status, and source references")
-                if isinstance(value, MarketSizeV2) and value.cagr_pct is not None and (not value.cagr_period or not value.cagr_source_ids):
-                    raise ValueError("CAGR requires a period and source references")
-                if isinstance(value, DifferentiationAssessment) and value.level != "unknown" and not value.source_ids:
+                    if not value.currency or not value.methodology or value.evidence_status == "insufficient_information":
+                        raise ValueError("Market estimates require currency, methodology, and evidence status")
+                    if value.evidence_status == "source_verified" and not value.source_ids:
+                        raise ValueError("source_verified market estimates require source references")
+                if isinstance(value, MarketEstimate) and value.value is not None:
+                    if value.value_low is not None and value.value_low > value.value or value.value_high is not None and value.value > value.value_high:
+                        raise ValueError("Market estimate bounds must contain value")
+                if isinstance(value, MarketSizeV2) and value.cagr_pct is not None:
+                    if not value.cagr_period or value.cagr_evidence_status == "insufficient_information":
+                        raise ValueError("CAGR requires a period and evidence status")
+                    if value.cagr_evidence_status == "source_verified" and not value.cagr_source_ids:
+                        raise ValueError("source_verified CAGR requires source references")
+                if isinstance(value, DifferentiationAssessment) and value.level != "unknown" and value.evidence_status == "source_verified" and not value.source_ids:
                     raise ValueError("Differentiation classifications require source references")
                 if isinstance(value, GrowthObservation) and any(
                     item is not None for item in (value.market_size, value.growth_rate_pct)
                 ) and not value.source_ids:
                     raise ValueError("Numeric growth observations require source references")
-                if isinstance(value, Competitor) and not value.source_ids:
+                if isinstance(value, Competitor) and value.verification_status in {"verified", "partially_verified"} and not value.source_ids:
                     raise ValueError("Researched competitors require source references")
                 for name in ("source_ids", "cagr_source_ids"):
                     refs = getattr(value, name, [])
@@ -246,6 +285,7 @@ class RiskCategory(BaseModel):
     status: Literal["assessed", "insufficient_information", "partially_assessed"]
     risk_level: Literal["low", "moderate", "high", "critical", "unknown"]
     explanation: str
+    basis: Literal["sourced", "estimated", "user_provided", "unknown"] = "unknown"
     key_factors: list[str] = Field(default_factory=list)
     evidence_refs: list[str] = Field(default_factory=list)
     missing_information: list[str] = Field(default_factory=list)

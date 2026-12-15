@@ -181,33 +181,44 @@ def calculate_risk_v2(project, market_analysis: dict | None) -> RiskAssessmentV2
     financial = _risk_category([("Runway compared with target launch (proxy)", runway, [])], 1, financial_missing)
 
     market_factors = []
+    market_evidence_statuses = []
     saturation = competitors.get("saturation_level")
     saturation_map = {"low": 20, "moderate": 45, "high": 70, "oversaturated": 90}
     verified_competitors = [item for item in competitors.get("competitors", [])
                             if item.get("verification_status") == "verified" and item.get("source_ids")]
     competitor_refs = list(dict.fromkeys(ref for item in verified_competitors for ref in item.get("source_ids", [])))
-    if saturation in saturation_map and competitors.get("status") in {"found", "partial"} and competitor_refs:
+    saturation_status = competitors.get("saturation_evidence_status", "source_verified" if competitors.get("status") in {"found", "partial"} and competitor_refs else "insufficient_information")
+    if saturation in saturation_map and saturation_status in {"source_verified", "estimate"} and (
+        saturation_status == "estimate" or competitor_refs
+    ):
         refs = competitor_refs
         market_factors.append((f"Research saturation classification: {saturation}", saturation_map[saturation], refs))
+        market_evidence_statuses.append(saturation_status)
     if _get(project, "competitors_status") == "none" and verified_competitors:
         market_factors.append(("Research found competitors despite user reporting none", 75, competitor_refs))
+        market_evidence_statuses.append("source_verified")
     direction = ((market.get("growth_trends") or {}).get("trend_direction"))
     direction_map = {"declining": 75, "stagnant": 60, "moderate_growth": 40, "high_growth": 25}
-    if direction in direction_map:
-        trend_refs = list(dict.fromkeys(ref for item in (market.get("growth_trends") or {}).get("yearly_series", []) for ref in item.get("source_ids", [])))
-        if trend_refs:
+    growth_trends = market.get("growth_trends") or {}
+    trend_status = growth_trends.get("evidence_status", "source_verified" if growth_trends.get("yearly_series") else "insufficient_information")
+    if direction in direction_map and trend_status in {"source_verified", "estimate"}:
+        trend_refs = list(dict.fromkeys(ref for item in growth_trends.get("yearly_series", []) for ref in item.get("source_ids", [])))
+        if trend_status == "estimate" or trend_refs:
             market_factors.append((f"Sourced growth direction: {direction}", direction_map[direction], trend_refs))
+            market_evidence_statuses.append(trend_status)
     market_missing = []
     if not any(factor[0].startswith("Research saturation") for factor in market_factors):
         market_missing.append("sourced market saturation evidence")
     if not any(factor[0].startswith("Sourced growth direction") for factor in market_factors):
         market_missing.append("sourced growth trend evidence")
     market_category = _risk_category(market_factors, 2, market_missing + missing_global)
+    market_category.basis = "sourced" if market_evidence_statuses and all(status == "source_verified" for status in market_evidence_statuses) else "estimated" if market_evidence_statuses else "unknown"
 
     tech_signal = signals.get("technical_complexity") or {}
     tech_score = _signal_value(tech_signal)
     technical = _risk_category([("Milestone 1 technical complexity signal", tech_score, tech_signal.get("source_ids", []))], 1,
                                [] if tech_score is not None else ["Milestone 1 technical complexity evidence"])
+    technical.basis = "sourced" if tech_signal.get("evidence_status") == "source_verified" else "estimated" if tech_signal.get("evidence_status") == "estimate" else "user_provided" if tech_score is not None else "unknown"
 
     regulatory = signals.get("regulatory_exposure") or {}
     operations = signals.get("operational_complexity") or {}
@@ -217,6 +228,8 @@ def calculate_risk_v2(project, market_analysis: dict | None) -> RiskAssessmentV2
     ]
     operational = _risk_category(operational_factors, 2,
                                  [name for name, item in (("regulatory_exposure", regulatory), ("operational_complexity", operations)) if _signal_value(item) is None])
+    statuses = [item.get("evidence_status") for item in (regulatory, operations) if _signal_value(item) is not None]
+    operational.basis = "sourced" if statuses and all(status == "source_verified" for status in statuses) else "estimated" if "estimate" in statuses else "user_provided" if statuses else "unknown"
 
     stage_map = {"Idea": 80, "Prototype": 65, "MVP": 45, "Live": 30, "Revenue": 20}
     commitment_map = {"Full-time": 25, "Part-time": 55, "Student": 65}
@@ -280,7 +293,8 @@ def calculate_feasibility_v2(project, market_analysis: dict | None) -> Feasibili
 
     diff_scores = {"weak": 25, "moderate": 55, "strong": 80}
     diff_refs = differentiation.get("source_ids", [])
-    competitive_value = diff_scores.get(differentiation.get("level")) if competitor.get("status") in {"found", "partial"} and diff_refs else None
+    diff_status = differentiation.get("evidence_status", "source_verified" if diff_refs else "insufficient_information")
+    competitive_value = diff_scores.get(differentiation.get("level")) if diff_status in {"source_verified", "estimate"} and (diff_status == "estimate" or diff_refs) else None
     competitive = _metric([(competitive_value, diff_refs)], [] if competitive_value is not None else ["Evidence-backed differentiation with valid source references"])
 
     resource_factors = []
