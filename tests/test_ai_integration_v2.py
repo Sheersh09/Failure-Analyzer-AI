@@ -122,28 +122,124 @@ def _valid_market_payload():
     }
 
 
-def test_market_generation_is_ungrounded_and_preserves_project_facts(monkeypatch):
-    structured = _valid_market_payload()
+def _model_market_response(**overrides):
+    """Model output in the MARKET_ANALYSIS_SCHEMA shape."""
+    response = {
+        "summary": "Clinics lack reliable power.", "target_market_description": "Rural clinics buying storage.",
+        "market_sizing": {"geography": "India", "currency": "INR", "customer_unit": "clinics",
+                          "total_potential_customers": None, "annual_revenue_per_customer": None,
+                          "serviceable_share_pct": None, "obtainable_share_pct": None, "assumptions": []},
+        "growth": {"trend_direction": "unknown", "summary": ""},
+        "opportunities": [], "challenges": [], "competitors": [],
+        "saturation_level": "unknown", "differentiation": {"level": "unknown", "rationale": ""},
+        "domain_signals": {name: {"level": "unknown", "rationale": ""} for name in (
+            "technical_complexity", "regulatory_exposure", "operational_complexity", "problem_clarity")},
+        "assumptions": [], "missing_information": [],
+    }
+    response.update(overrides)
+    return response
+
+
+def _fake_client(*texts):
     class Models:
+        def __init__(self):
+            self.calls = []
         def generate_content(self, **kwargs):
-            assert "tools" not in kwargs["config"].model_dump(exclude_none=True)
-            return SimpleNamespace(text=__import__("json").dumps(structured))
-    models = Models()
-    monkeypatch.setattr(gemini_service, "get_client", lambda: SimpleNamespace(models=models))
+            self.calls.append(kwargs)
+            text = texts[min(len(self.calls), len(texts)) - 1]
+            return SimpleNamespace(text=text if isinstance(text, str) else __import__("json").dumps(text))
+    return SimpleNamespace(models=Models())
+
+
+def test_market_generation_is_ungrounded_and_preserves_project_facts(monkeypatch):
+    monkeypatch.delenv("GEMINI_ENABLE_SEARCH", raising=False)
+    client = _fake_client(_model_market_response(competitors=[
+        {"name": "Suggested Co", "competitor_type": "INDIRECT", "product_or_service": "Diesel generators",
+         "positioning": "Default backup power"}]))
+    monkeypatch.setattr(gemini_service, "get_client", lambda: client)
     project = SimpleNamespace(project_name="Solar storage", industry="Energy", problem_being_solved="Intermittent power",
                               proposed_solution="Battery storage", target_customers="Rural clinics",
-                              known_competitors=["Submitted Co"])
+                              business_model="Not known yet", known_competitors=["Submitted Co"])
     result = gemini_service.generate_market_analysis_v2(project, 8)
+    config = client.models.calls[0]["config"].model_dump(exclude_none=True)
+    assert "tools" not in config and config["response_json_schema"] == gemini_service.MARKET_ANALYSIS_SCHEMA
+    assert config["temperature"] == 0
+    assert "Not known yet" not in client.models.calls[0]["contents"]
     assert result.research_status == "ungrounded"
     assert result.quality_metadata.sources == []
-    assert result.quality_metadata.overall_confidence_level == "unknown"
+    assert result.quality_metadata.overall_confidence_level == "low"
     assert result.market_analysis.market_size.tam is None
-    assert result.market_analysis.market_size.sam is None
-    assert result.market_analysis.market_size.som is None
     assert result.market_analysis.growth_trends.trend_direction == "unknown"
-    assert result.competitor_analysis.competitors == []
+    assert result.competitor_analysis.status == "partial"
+    assert result.competitor_analysis.competitors[0].competitor_type == "INDIRECT"
+    assert result.competitor_analysis.competitors[0].verification_status == "unverified"
     assert result.competitor_analysis.user_provided_competitors == ["Submitted Co"]
-    assert "independently verified" in " ".join(result.quality_metadata.research_limitations).lower()
+    assert "no external research was performed" in " ".join(result.quality_metadata.research_limitations).lower()
+
+
+def _estimated_market_response():
+    return _model_market_response(
+        growth={"trend_direction": "moderate_growth", "summary": "Demand is rising.", "cagr_pct": 12,
+                "cagr_period": "2024-2029", "source_ids": ["S9"]},
+        competitors=[{"name": "Known Company", "competitor_type": "DIRECT", "product_or_service": "Clinic software",
+                      "positioning": "Mid-market", "source_ids": ["S9"]}],
+        saturation_level="moderate",
+        differentiation={"level": "moderate", "rationale": "Distinct workflow."},
+        domain_signals={name: {"level": level, "rationale": "Model knowledge estimate."}
+                        for name, level in (("technical_complexity", "medium"), ("regulatory_exposure", "low"),
+                                            ("operational_complexity", "medium"), ("problem_clarity", "high"))},
+    )
+
+
+def test_market_generation_uses_one_call_for_unverified_estimates(monkeypatch):
+    monkeypatch.delenv("GEMINI_ENABLE_SEARCH", raising=False)
+    client = _fake_client(_estimated_market_response())
+    monkeypatch.setattr(gemini_service, "get_client", lambda: client)
+    result = gemini_service.generate_market_analysis_v2(SimpleNamespace(location="India", known_competitors=["User Co"]), 9)
+    assert len(client.models.calls) == 1 and result.quality_metadata.sources == []
+    assert result.research_status == "ungrounded" and result.quality_metadata.overall_confidence_level == "low"
+    competitor = result.competitor_analysis.competitors[0]
+    assert competitor.verification_status == "unverified" and competitor.source_ids == []
+    assert competitor.market_share_pct is None
+    assert result.competitor_analysis.user_provided_competitors == ["User Co"]
+    assert result.competitor_analysis.saturation_evidence_status == "estimate"
+    assert result.market_analysis.growth_trends.evidence_status == "estimate"
+    assert result.market_analysis.market_size.cagr_pct is None  # S9 is not a registered source
+    assert result.domain_signals.technical_complexity.evidence_status == "estimate"
+
+
+def test_ungrounded_estimates_now_produce_risk_and_success_scores(monkeypatch):
+    """Regression: ungrounded analysis used to cap risk coverage at 40% so nothing was scored."""
+    monkeypatch.delenv("GEMINI_ENABLE_SEARCH", raising=False)
+    monkeypatch.setattr(gemini_service, "get_client", lambda: _fake_client(_estimated_market_response()))
+    project = SimpleNamespace(id=9, project_type="Startup", runway_months=18, target_launch_months=6,
+                              current_stage="MVP", team_size=2, team_roles_covered=["Engineering", "Domain"],
+                              founder_commitment="Full-time", competitors_status="unknown", known_competitors=[])
+    market = gemini_service.generate_market_analysis_v2(project, 9).model_dump(mode="json")
+    monkeypatch.setattr(assessment_service, "generate_swot_v2", lambda *_: {q: [] for q in ("strengths", "weaknesses", "opportunities", "threats")})
+    assessment = assessment_service.build_assessment_v2(project, market)
+    assert assessment.risk_assessment.scoring_coverage_pct == 100
+    assert assessment.risk_assessment.overall_risk_score is not None
+    assert assessment.feasibility.feasibility_score is not None
+    assert assessment.success_prediction.success_probability is not None
+
+
+def test_one_bad_field_is_dropped_without_emptying_the_analysis(monkeypatch):
+    monkeypatch.delenv("GEMINI_ENABLE_SEARCH", raising=False)
+    response = _estimated_market_response()
+    response["saturation_level"] = "very crowded"
+    response["opportunities"] = ["plain string", {"title": "Clinic chains", "description": "Bulk buyers."}, {"title": ""}]
+    response["domain_signals"]["regulatory_exposure"] = {"level": "extreme", "rationale": "x"}
+    response["competitors"].append({"competitor_type": "DIRECT"})
+    monkeypatch.setattr(gemini_service, "get_client", lambda: _fake_client(response))
+    result = gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Health"), 3)
+    assert result.research_status == "ungrounded"
+    assert result.competitor_analysis.saturation_level == "unknown"
+    assert [item.title for item in result.market_analysis.opportunities] == ["Clinic chains"]
+    assert result.domain_signals.regulatory_exposure.level == "unknown"
+    assert result.domain_signals.technical_complexity.level == "medium"
+    assert [item.name for item in result.competitor_analysis.competitors] == ["Known Company"]
+    assert result.market_analysis.summary == "Clinics lack reliable power."
 
 
 def test_market_schema_rejects_nonexistent_source_ids():
@@ -176,13 +272,12 @@ def test_grounding_excerpts_are_assigned_to_their_candidate_source():
     assert by_url["https://example.org/two"] == "Evidence for two"
 
 
-def test_evidence_findings_require_real_sources_when_marked_supported():
+def test_evidence_findings_require_sources_only_when_source_verified():
     from services.ai_models import CompetitorComparison, EvidenceFinding
 
     with pytest.raises(ValueError, match="source"):
         EvidenceFinding(title="Market opportunity", description="External estimate", evidence_status="source_verified")
-    with pytest.raises(ValueError, match="source"):
-        EvidenceFinding(title="Market opportunity", description="External estimate", evidence_status="estimate")
+    assert EvidenceFinding(title="Market opportunity", description="AI judgment", evidence_status="estimate").source_ids == []
     unsupported = EvidenceFinding(title="Market opportunity", description="Not established",
                                   evidence_status="insufficient_information")
     assert unsupported.source_ids == []
@@ -250,17 +345,50 @@ def test_sourced_qualitative_estimate_is_preserved_with_its_registry_reference()
 def test_growth_direction_and_saturation_require_sourced_context():
     from services.ai_models import CompetitorAnalysisV2, GrowthTrendsV2
 
-    with pytest.raises(ValueError, match="growth trends require source references"):
+    with pytest.raises(ValueError, match="require evidence status"):
         GrowthTrendsV2(trend_direction="high_growth")
-    with pytest.raises(ValueError, match="Saturation classifications require sourced competitor evidence"):
+    assert GrowthTrendsV2(trend_direction="high_growth", evidence_status="estimate").trend_direction == "high_growth"
+    with pytest.raises(ValueError, match="source_verified growth trends require"):
+        GrowthTrendsV2(trend_direction="high_growth", evidence_status="source_verified")
+    with pytest.raises(ValueError, match="require evidence status"):
         CompetitorAnalysisV2(status="found", saturation_level="high")
+    assert CompetitorAnalysisV2(saturation_level="high", saturation_evidence_status="estimate").saturation_level == "high"
 
 
-def test_estimated_domain_signal_requires_a_valid_registered_source():
+def test_estimated_market_inputs_score_market_and_competitive_advantage():
+    project = SimpleNamespace(runway_months=12, target_launch_months=6, current_stage="MVP", team_size=2,
+                              founder_commitment="Full-time", team_roles_covered=["Engineering"])
+    market = {"schema_version": "2.0",
+        "competitor_analysis": {"status": "insufficient", "saturation_level": "moderate",
+            "saturation_evidence_status": "estimate", "competitors": [],
+            "differentiation_assessment": {"level": "moderate", "rationale": "Distinct workflow.",
+                "evidence_status": "estimate", "source_ids": []}},
+        "market_analysis": {"growth_trends": {"trend_direction": "moderate_growth", "evidence_status": "estimate", "yearly_series": []}},
+        "domain_signals": {
+            "technical_complexity": {"level": "medium", "rationale": "Several integrations.", "evidence_status": "estimate"},
+            "regulatory_exposure": {"level": "low", "rationale": "Limited regulation.", "evidence_status": "estimate"},
+            "operational_complexity": {"level": "medium", "rationale": "Moderate delivery.", "evidence_status": "estimate"},
+            "problem_clarity": {"level": "high", "rationale": "Clear need.", "evidence_status": "estimate"},
+        }}
+    risk = feasibility.calculate_risk_v2(project, market)
+    feasible = feasibility.calculate_feasibility_v2(project, market)
+    assert risk.categories["market"].score == 43 and risk.categories["market"].basis == "estimated"
+    assert risk.scoring_coverage_pct == 100
+    assert feasible.assessment_metrics["competitive_advantage"].score == 55
+
+
+def test_model_competitors_and_user_competitors_stay_separate():
+    from services.ai_models import CompetitorAnalysisV2
+    market = CompetitorAnalysisV2(status="partial", competitors=[{"name": "AI suggestion", "competitor_type": "DIRECT"}],
+                                  user_provided_competitors=["User company"])
+    assert market.competitors[0].verification_status == "unverified"
+    assert market.user_provided_competitors == ["User company"]
+
+
+def test_estimated_domain_signal_can_be_unreferenced_but_unknown_ids_are_rejected():
     from services.ai_models import DomainSignal
 
-    with pytest.raises(ValueError, match="source"):
-        DomainSignal(level="medium", rationale="Estimated regulatory exposure.", evidence_status="estimate")
+    assert DomainSignal(level="medium", rationale="Estimated regulatory exposure.", evidence_status="estimate").level == "medium"
     payload = _valid_market_payload()
     payload.update({"schema_version": "2.0", "project_id": 1, "generated_at": "2026-12-01T00:00:00Z",
                     "model": "test", "research_status": "partial"})
@@ -270,6 +398,25 @@ def test_estimated_domain_signal_requires_a_valid_registered_source():
     }
     with pytest.raises(ValueError, match="Unknown source reference"):
         MarketAnalysisV2.model_validate(payload)
+
+
+def test_estimated_signals_score_technical_operational_and_success_index():
+    project = SimpleNamespace(runway_months=12, target_launch_months=6, current_stage="MVP", team_size=2,
+                              founder_commitment="Full-time", team_roles_covered=["Engineering"],
+                              competitors_status="unknown")
+    market = {"schema_version": "2.0", "domain_signals": {
+        "technical_complexity": {"level": "medium", "rationale": "Several integrations.", "evidence_status": "estimate"},
+        "regulatory_exposure": {"level": "low", "rationale": "Limited regulation expected.", "evidence_status": "estimate"},
+        "operational_complexity": {"level": "medium", "rationale": "Moderate delivery effort.", "evidence_status": "estimate"},
+        "problem_clarity": {"level": "high", "rationale": "Clear user need.", "evidence_status": "estimate"},
+    }}
+    risk = feasibility.calculate_risk_v2(project, market)
+    feasible = feasibility.calculate_feasibility_v2(project, market)
+    prediction = feasibility.calculate_success_prediction(risk, feasible)
+    assert risk.categories["technical"].score == 50 and risk.categories["technical"].basis == "estimated"
+    assert risk.categories["operational"].score == 35 and risk.categories["operational"].basis == "estimated"
+    assert risk.scoring_coverage_pct == 75 and risk.overall_risk_score is not None
+    assert feasible.feasibility_score is not None and prediction.success_probability is not None
 
 
 def test_supported_historical_and_forecast_observations_remain_distinct():
@@ -291,35 +438,97 @@ def test_ungrounded_analysis_persists_without_fabricated_sources(monkeypatch):
     result = gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Energy"), 2)
     assert result.research_status == "ungrounded"
     assert result.quality_metadata.sources == []
-    assert result.competitor_analysis.status == "unavailable"
+    assert result.competitor_analysis.status == "insufficient"
 
 
-@pytest.mark.parametrize("bad_response", [SimpleNamespace(text="not json"), APIError(503, {"status": "UNAVAILABLE"})])
-def test_market_generation_handles_malformed_and_failed_extraction(monkeypatch, bad_response):
-    retrieval = SimpleNamespace(text="Grounded result", candidates=[SimpleNamespace(grounding_metadata=SimpleNamespace(
-        grounding_chunks=[SimpleNamespace(web=SimpleNamespace(title="Report", uri="https://example.org", domain="Example"))],
-        grounding_supports=[SimpleNamespace(grounding_chunk_indices=[0], segment=SimpleNamespace(text="Evidence"))],
-        web_search_queries=["query"],
-    ))])
-    class Models:
-        def __init__(self): self.calls = 0
-        def generate_content(self, **_kwargs):
-            self.calls += 1
-            return retrieval if self.calls == 1 else bad_response
-    monkeypatch.setattr(gemini_service, "get_client", lambda: SimpleNamespace(models=Models()))
-    with pytest.raises((RuntimeError, APIError)):
-        gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Energy"), 1)
+def test_invalid_market_model_output_is_retried_once_then_unavailable(monkeypatch):
+    monkeypatch.delenv("GEMINI_ENABLE_SEARCH", raising=False)
+    client = _fake_client("not json", '{"summary": ')
+    monkeypatch.setattr(gemini_service, "get_client", lambda: client)
+    result = gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Energy", known_competitors=["A"]), 1)
+    assert len(client.models.calls) == 2
+    assert result.research_status == "unavailable" and result.market_analysis.summary == ""
+    assert result.competitor_analysis.user_provided_competitors == ["A"]
+    assert any("invalid" in item.lower() for item in result.quality_metadata.research_limitations)
 
 
-def test_market_estimates_are_independently_nullable_and_usd_only_is_deterministic():
-    evidence = {"methodology": "Published estimate", "evidence_status": "source_verified", "source_ids": ["S1"]}
-    estimate = gemini_service.normalize_market_estimate({"value": 10, "currency": "EUR", **evidence})
-    usd = gemini_service.normalize_market_estimate({"value": 10, "currency": "USD", **evidence})
-    assert estimate.value == 10 and estimate.value_usd is None
-    assert usd.value_usd == 10
-    unsupported = gemini_service.normalize_market_estimate({"value": 10, "currency": "USD"})
-    assert unsupported.value is None and unsupported.value_usd is None
-    assert MarketAnalysisV2 is not None
+def test_invalid_json_then_valid_json_recovers(monkeypatch):
+    monkeypatch.delenv("GEMINI_ENABLE_SEARCH", raising=False)
+    client = _fake_client("```", _estimated_market_response())
+    monkeypatch.setattr(gemini_service, "get_client", lambda: client)
+    result = gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Energy"), 1)
+    assert len(client.models.calls) == 2 and result.research_status == "ungrounded"
+
+
+def test_search_failure_falls_back_to_model_only_analysis(monkeypatch):
+    monkeypatch.setenv("GEMINI_ENABLE_SEARCH", "true")
+    monkeypatch.setattr(gemini_service, "_research_with_search",
+                        lambda *_: (_ for _ in ()).throw(APIError(429, {"status": "RESOURCE_EXHAUSTED"})))
+    monkeypatch.setattr(gemini_service, "get_client", lambda: _fake_client(_estimated_market_response()))
+    result = gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Energy"), 1)
+    assert result.research_status == "ungrounded"
+    assert any("search research was unavailable" in item.lower() for item in result.quality_metadata.research_limitations)
+
+
+def test_market_size_is_computed_bottom_up_from_model_inputs():
+    limitations = []
+    raw = {"market_sizing": {"geography": "India", "currency": "inr", "customer_unit": "clinics",
+                             "total_potential_customers": 1000, "annual_revenue_per_customer": 12000,
+                             "serviceable_share_pct": 40, "obtainable_share_pct": 5, "assumptions": ["Private clinics only"]}}
+    size = gemini_service._market_size(raw, [], limitations)
+    assert size["tam"]["value"] == 12_000_000 and size["sam"]["value"] == 4_800_000 and size["som"]["value"] == 240_000
+    assert size["tam"]["currency"] == "INR" and "value_usd" not in size["tam"]
+    assert size["tam"]["evidence_status"] == "estimate" and size["tam"]["confidence_level"] == "low"
+    assert "1,000 clinics x 12,000 INR" in size["tam"]["methodology"]
+    assert "Private clinics only" in size["tam"]["limitations"]
+    usd = gemini_service._market_size({"market_sizing": {**raw["market_sizing"], "currency": "USD"}}, [], [])
+    assert usd["som"]["value_usd"] == 240_000
+
+
+def test_market_size_needs_customers_price_and_currency():
+    limitations = []
+    raw = {"market_sizing": {"currency": "USD", "total_potential_customers": 1000, "annual_revenue_per_customer": None}}
+    size = gemini_service._market_size(raw, [], limitations)
+    assert size["tam"] is None and size["sam"] is None and size["som"] is None
+    assert any("not estimated" in item for item in limitations)
+    partial = gemini_service._market_size({"market_sizing": {"currency": "USD", "total_potential_customers": 10,
+                                                             "annual_revenue_per_customer": 100,
+                                                             "serviceable_share_pct": None}}, [], [])
+    assert partial["tam"]["value"] == 1000 and partial["sam"] is None and partial["som"] is None
+
+
+def test_market_estimate_allows_unreferenced_estimates_and_low_high_bounds():
+    from services.ai_models import MarketEstimate
+    estimate = MarketEstimate(value=50, value_low=40, value_high=60, currency="INR",
+                              methodology="target customers x yearly price x adoption share",
+                              evidence_status="estimate")
+    assert estimate.value_low == 40 and estimate.source_ids == []
+
+
+def test_market_size_guard_nulls_invalid_values_without_raising():
+    raw = {"market_analysis": {"market_size": {
+        "tam": {"value": 100, "currency": "USD", "methodology": "bottom-up", "evidence_status": "estimate"},
+        "sam": {"value": 50, "currency": "USD", "methodology": "bottom-up", "evidence_status": "estimate"},
+        "som": {"value": 20, "currency": "USD", "methodology": "bottom-up", "evidence_status": "estimate"},
+        "cagr_pct": 45, "cagr_period": None,
+    }}}
+    limitations = gemini_service._guard_market_size(raw)
+    assert raw["market_analysis"]["market_size"]["som"]["value"] is None
+    assert raw["market_analysis"]["market_size"]["cagr_pct"] is None
+    assert len(limitations) == 2
+
+
+def test_unregistered_source_ids_become_estimates_and_cagr_is_dropped():
+    sources = [{"source_id": "S1", "supporting_excerpt": "Clinic demand grew."}, {"source_id": "S2", "supporting_excerpt": ""}]
+    findings = gemini_service._findings([{"title": "A", "description": "", "source_ids": ["S1", "FAKE"]},
+                                         {"title": "B", "description": "", "source_ids": ["S2"]}], sources)
+    assert findings[0]["evidence_status"] == "source_verified" and findings[0]["source_ids"] == ["S1"]
+    assert findings[1]["evidence_status"] == "estimate" and findings[1]["source_ids"] == []
+    limitations = []
+    raw = {"market_sizing": {"currency": "USD", "total_potential_customers": 10, "annual_revenue_per_customer": 100},
+           "growth": {"cagr_pct": 12, "cagr_period": "2024-2029", "source_ids": ["FAKE"]}}
+    assert gemini_service._market_size(raw, sources, limitations)["cagr_pct"] is None
+    assert any("CAGR omitted" in item for item in limitations)
 
 
 def test_scoring_missing_new_inputs_stays_unknown():
@@ -566,11 +775,11 @@ def test_swot_v2_downgrades_source_verified_points_without_refs(monkeypatch):
             return SimpleNamespace(text=__import__("json").dumps(response))
     monkeypatch.setattr(swot_service, "get_client", lambda: SimpleNamespace(models=Models()))
     result = swot_service.generate_swot_v2(SimpleNamespace(project_name="Example"), _valid_market_payload())
-    assert result["threats"][0]["evidence_status"] == "insufficient_information"
+    assert result["threats"][0]["evidence_status"] == "estimate"
     assert result["threats"][0]["evidence_refs"] == []
 
 
-def test_swot_v2_rejects_unknown_evidence_refs(monkeypatch):
+def test_swot_v2_strips_unknown_refs_and_downgrades_only_the_affected_item(monkeypatch):
     from services import swot as swot_service
 
     point = {"text": "Claim", "evidence_refs": ["FAKE"], "evidence_status": "source_verified"}
@@ -579,18 +788,33 @@ def test_swot_v2_rejects_unknown_evidence_refs(monkeypatch):
         def generate_content(self, **kwargs):
             return SimpleNamespace(text=__import__("json").dumps(response))
     monkeypatch.setattr(swot_service, "get_client", lambda: SimpleNamespace(models=Models()))
-    with pytest.raises(RuntimeError, match="unknown evidence reference"):
-        swot_service.generate_swot_v2(SimpleNamespace(project_name="Example"), _valid_market_payload())
+    result = swot_service.generate_swot_v2(SimpleNamespace(project_name="Example"), _valid_market_payload())
+    assert result["threats"][0]["evidence_status"] == "estimate"
+    assert result["threats"][0]["evidence_refs"] == []
 
 
-def test_gemini_client_uses_bounded_503_retries(monkeypatch):
+def test_old_market_and_assessment_json_still_load(monkeypatch):
+    from services.ai_models import AssessmentV2
+    project = SimpleNamespace(id=4, project_type="Startup", runway_months=18, target_launch_months=6,
+                              current_stage="MVP", team_size=2, team_roles_covered=["Engineering"],
+                              founder_commitment="Full-time", competitors_status="unknown", known_competitors=[])
+    monkeypatch.setattr(assessment_service, "generate_swot_v2", lambda *_: {name: [] for name in ("strengths", "weaknesses", "opportunities", "threats")})
+    old_market = _valid_market_payload()
+    old_market.update({"schema_version": "2.0", "project_id": 4, "generated_at": "2026-12-01T12:00:00Z", "model": "old", "research_status": "ungrounded"})
+    assessment = assessment_service.build_assessment_v2(project, old_market).model_dump(mode="json")
+    for category in assessment["risk_assessment"]["categories"].values():
+        category.pop("basis", None)
+    assert AssessmentV2.model_validate(assessment).schema_version == "2.0"
+
+
+def test_gemini_client_uses_bounded_server_error_retries(monkeypatch):
     captured = {}
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
     monkeypatch.setattr(gemini_service.genai, "Client", lambda **kwargs: captured.update(kwargs) or kwargs)
     gemini_service._create_client(1000)
     retry = captured["http_options"].retry_options
     assert retry.attempts == 3
-    assert retry.http_status_codes == [503]
+    assert retry.http_status_codes == [500, 502, 503]
     assert retry.initial_delay == 0.5 and retry.max_delay == 2.0
 
 
@@ -609,14 +833,93 @@ def test_assessment_v2_returns_deterministic_result_when_swot_gets_503(monkeypat
     assert any("503" in item and "SWOT" in item for item in result.limitations)
 
 
-def test_assessment_v2_does_not_hide_non_503_swot_api_errors(monkeypatch):
+def _assessment_inputs():
+    project = SimpleNamespace(id=4, project_type="Startup", runway_months=18, target_launch_months=6,
+                              current_stage="MVP", team_size=2, team_roles_covered=["Engineering"],
+                              founder_commitment="Full-time", competitors_status="unknown", known_competitors=[])
     market = _valid_market_payload()
     market.update({"schema_version": "2.0", "project_id": 4, "generated_at": "2026-12-01T12:00:00Z",
                    "model": "mock", "research_status": "ungrounded"})
-    monkeypatch.setattr(assessment_service, "generate_swot_v2", lambda *_: (_ for _ in ()).throw(APIError(429, {"status": "RESOURCE_EXHAUSTED"})))
-    with pytest.raises(APIError) as exc:
-        assessment_service.build_assessment_v2(SimpleNamespace(id=4), market)
-    assert exc.value.code == 429
+    return project, market
+
+
+@pytest.mark.parametrize("error, expected", [
+    (APIError(429, {"status": "RESOURCE_EXHAUSTED"}), "quota"),
+    (TimeoutError("slow"), "timed out"),
+    (gemini_service.InvalidModelOutput("bad"), "invalid output"),
+    (RuntimeError("network down"), "request to Gemini failed"),
+])
+def test_assessment_v2_keeps_scores_on_any_swot_failure(monkeypatch, error, expected):
+    project, market = _assessment_inputs()
+    monkeypatch.setattr(assessment_service, "generate_swot_v2", lambda *_: (_ for _ in ()).throw(error))
+    result = assessment_service.build_assessment_v2(project, market)
+    assert result.swot_analysis["status"] == "unavailable"
+    assert result.risk_assessment.categories["financial"].score is not None
+    assert any(expected in item and "SWOT" in item for item in result.limitations)
+
+
+def test_risk_basis_is_set_for_financial_and_execution_and_factors_are_sorted():
+    project, market = _assessment_inputs()
+    market["domain_signals"]["problem_clarity"] = {"level": "high", "rationale": "Clear.", "evidence_status": "estimate", "source_ids": []}
+    risk = feasibility.calculate_risk_v2(project, market)
+    assert risk.categories["financial"].basis == "user_provided"
+    assert risk.categories["execution"].basis == "estimated"
+    no_clarity = feasibility.calculate_risk_v2(project, _assessment_inputs()[1])
+    assert no_clarity.categories["execution"].basis == "user_provided"
+    assert feasibility.calculate_risk_v2(SimpleNamespace(), {}).categories["financial"].basis == "unknown"
+    by_label = {label: name for name, category in risk.categories.items() for label in category.key_factors}
+    scores = [risk.categories[by_label[label]].score for label in risk.key_risk_factors]
+    assert scores == sorted(scores, reverse=True)
+
+
+def _swot_points(count, prefix="Point"):
+    return [{"text": f"{prefix} {index}", "evidence_refs": [], "evidence_status": "estimate"} for index in range(count)]
+
+
+def test_swot_v2_drops_invalid_points_and_cuts_to_five(monkeypatch):
+    from services import swot as swot_service
+
+    response = {name: _swot_points(7) for name in ("strengths", "weaknesses", "opportunities", "threats")}
+    response["threats"] = _swot_points(3) + ["bare string", {"text": " "}, {"text": "Bad status", "evidence_status": "fact"}]
+    client = _fake_client(response)
+    monkeypatch.setattr(swot_service, "get_client", lambda: client)
+    result = swot_service.generate_swot_v2(SimpleNamespace(project_name="Example", budget="Not known yet"), _valid_market_payload())
+    assert len(client.models.calls) == 1
+    assert len(result["strengths"]) == 5 and len(result["threats"]) == 3
+    assert "status" not in result
+    assert client.models.calls[0]["config"].response_json_schema == swot_service.SWOT_V2_SCHEMA
+    assert client.models.calls[0]["config"].temperature == 0
+    assert "Not known yet" not in client.models.calls[0]["contents"]
+
+
+def test_swot_v2_retries_once_when_a_quadrant_is_short(monkeypatch):
+    from services import swot as swot_service
+
+    short = {name: _swot_points(4) for name in ("strengths", "weaknesses", "opportunities", "threats")}
+    short["weaknesses"] = _swot_points(1)
+    full = {name: _swot_points(3, "Retry") for name in ("strengths", "weaknesses", "opportunities", "threats")}
+    client = _fake_client(short, full)
+    monkeypatch.setattr(swot_service, "get_client", lambda: client)
+    result = swot_service.generate_swot_v2(SimpleNamespace(project_name="Example"), _valid_market_payload())
+    assert len(client.models.calls) == 2
+    assert result["weaknesses"][0]["text"] == "Retry 0" and len(result["strengths"]) == 4
+    assert "status" not in result
+
+
+def test_swot_v2_reports_partial_after_failed_retry_and_raises_when_empty(monkeypatch):
+    from services import swot as swot_service
+
+    short = {name: _swot_points(3) for name in ("strengths", "weaknesses", "opportunities", "threats")}
+    short["threats"] = _swot_points(2)
+    client = _fake_client(short)
+    monkeypatch.setattr(swot_service, "get_client", lambda: client)
+    result = swot_service.generate_swot_v2(SimpleNamespace(project_name="Example"), _valid_market_payload())
+    assert len(client.models.calls) == 2
+    assert result["status"] == "partial" and "threats" in result["limitation"]
+
+    monkeypatch.setattr(swot_service, "get_client", lambda: _fake_client({}))
+    with pytest.raises(swot_service.SWOTGenerationError):
+        swot_service.generate_swot_v2(SimpleNamespace(project_name="Example"), _valid_market_payload())
 
 
 def test_swot_v2_context_preserves_market_sources_for_references():

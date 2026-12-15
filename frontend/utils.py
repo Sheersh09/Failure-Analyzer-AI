@@ -313,6 +313,16 @@ def _confidence_counts(analysis, market, competition):
     return labels, values
 
 
+def _format_amount(value, currency="") -> str:
+    """Compact money format, e.g. 12000000 INR -> 'INR 12.0M'."""
+    if value is None or isinstance(value, bool) or not isinstance(value, (int, float)):
+        return "N/A"
+    for limit, suffix in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if abs(value) >= limit:
+            return f"{currency} {value / limit:.1f}{suffix}".strip()
+    return f"{currency} {value:,.0f}".strip()
+
+
 def _source_registry(analysis):
     return {
         item.get("source_id"): item
@@ -399,13 +409,22 @@ def _show_analysis_v2(analysis: dict, project_name=None, analysis_status="comple
                     if estimate:
                         value = estimate.get("value_usd") or estimate.get("value")
                         currency = "USD" if estimate.get("value_usd") is not None else estimate.get("currency") or ""
-                        st.markdown(f"<div class='va-stat'><div class='va-stat-label'>{label}</div><div class='va-stat-value'>{html.escape(str(value)) if value is not None else 'N/A'} {html.escape(str(currency))}</div></div>", unsafe_allow_html=True)
+                        st.markdown(f"<div class='va-stat'><div class='va-stat-label'>{label}</div><div class='va-stat-value'>{html.escape(_format_amount(value, currency))}</div></div>", unsafe_allow_html=True)
+                        if estimate.get("evidence_status") == "estimate":
+                            st.caption(f"AI estimate · {estimate.get('confidence_level') or 'low'} confidence")
                         if estimate.get("source_ids"):
                             st.caption(f"Sources: {_source_links(estimate['source_ids'], sources)}")
                     else:
                         st.markdown(f"<div class='va-stat'><div class='va-stat-label'>{label}</div><div class='va-stat-value'>N/A</div></div>", unsafe_allow_html=True)
             if market_size.get("cagr_pct") is not None:
                 st.caption(f"CAGR: {market_size['cagr_pct']}% {market_size.get('cagr_period') or ''}")
+            methods = [estimate.get("methodology") for _, estimate in estimates if estimate and estimate.get("methodology")]
+            if methods:
+                st.caption("Method: " + "; ".join(methods))
+            notes = next((estimate.get("limitations") for _, estimate in estimates if estimate and estimate.get("limitations")), [])
+            if notes:
+                with st.expander("Market size assumptions"):
+                    _render_list(notes)
 
         trends = market.get("growth_trends") or {}
         if trends.get("summary") or trends.get("yearly_series"):
