@@ -10,4 +10,8 @@ streamlit
 pytest
 httpx
 langgraph>=0.2
+numpy
+pandas
+scikit-learn==1.10.0
+joblib
 reportlab>=4.0
