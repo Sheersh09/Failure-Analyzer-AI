@@ -322,10 +322,18 @@ def _sanitize_unsupported_qualitative(raw: dict[str, Any], sources: list[dict[st
     competitor = raw.setdefault("competitor_analysis", {})
     verified_competitors = []
     for item in competitor.get("competitors") or []:
-        if not _has_source_evidence(item.get("source_ids"), sources):
-            limitations.append("Competitor claims without source-linked grounding excerpts were omitted.")
-            continue
-        verified_competitors.append(item)
+        item["market_share_pct"] = item["estimated_revenue"] = item["growth_rate_pct"] = None
+        item["comparisons"] = []
+        if item.get("verification_status") == "unverified":
+            item["source_ids"] = []
+            verified_competitors.append(item)
+        elif _has_source_evidence(item.get("source_ids"), sources):
+            verified_competitors.append(item)
+        else:
+            item["verification_status"] = "unverified"
+            item["source_ids"] = []
+            verified_competitors.append(item)
+            limitations.append("Competitors without registered sources were labeled unverified.")
     competitor["competitors"] = verified_competitors
 
     comparisons = []
@@ -368,8 +376,10 @@ def _sanitize_unsupported_qualitative(raw: dict[str, Any], sources: list[dict[st
         if competitor.get("status") in {"found", "partial"}:
             competitor["status"] = "insufficient"
             competitor["status_reason"] = "No source-linked competitor findings were available."
-    if not supported_competitor:
-        competitor["saturation_level"] = "unknown"
+    if competitor.get("saturation_evidence_status") == "source_verified" and not supported_competitor:
+        competitor["saturation_evidence_status"] = "estimate"
+        competitor["saturation_level"] = competitor.get("saturation_level", "unknown")
+        limitations.append("Source-unverified saturation was labeled as an estimate.")
 
     signals = raw.setdefault("domain_signals", {})
     for name, signal in signals.items():
@@ -536,12 +546,11 @@ def _sanitize_unsupported_numbers(raw: dict[str, Any], sources: list[dict[str, A
     supported_market_years = {
         item.get("year") for item in supported_observations if item.get("market_size") is not None
     }
-    if growth.get("trend_direction", "unknown") != "unknown" and not (
-        supported_growth_rates or len(supported_market_years) > 1
-    ):
-        growth["trend_direction"] = "unknown"
-        growth["summary"] = ""
-        limitations.append("Growth direction omitted because the retrieved observations did not support a trend.")
+    if growth.get("evidence_status") == "source_verified" and not (supported_growth_rates or len(supported_market_years) > 1):
+        growth["evidence_status"] = "estimate"
+        growth["yearly_series"] = []
+        limitations.append("Source-unverified growth direction was labeled as an estimate.")
+    growth["yearly_series"] = []  # Numeric observations remain source-only.
 
     competitors = (raw.get("competitor_analysis") or {}).get("competitors") or []
     for competitor in competitors:
@@ -572,7 +581,7 @@ def generate_market_analysis_v2(project: Any, project_id: int) -> MarketAnalysis
     submitted_competitors = project_data.get("known_competitors") or []
     if isinstance(submitted_competitors, str):
         submitted_competitors = [name.strip() for name in submitted_competitors.split(",") if name.strip()]
-    prompt = f"""Analyze this project from model knowledge in one JSON response. No external research or Search grounding is available. Label every model judgment estimate; never claim estimates are source_verified. Do not invent sources or numeric market facts. Include concise market_summary, target_market_description, assumptions, missing_information, and domain_signals. For each of technical_complexity, regulatory_exposure, operational_complexity, problem_clarity return level low/medium/high/unknown, rationale, evidence_status estimate. Use unknown only when you cannot make a useful judgment. Keep model estimates distinct from user inputs.
+    prompt = f"""Analyze this project from model knowledge in one JSON response. No external research or Search grounding is available. Label every model judgment estimate; never claim estimates are source_verified. Do not invent sources or numeric market facts. Include market_analysis with summary, target_market_description, growth_trends (trend_direction, evidence_status estimate, summary, yearly_series empty), opportunities and challenges as estimate findings; competitor_analysis with saturation_level and saturation_evidence_status estimate, differentiation_assessment (level, rationale, evidence_status estimate), and competitors; plus domain_signals. For each of technical_complexity, regulatory_exposure, operational_complexity, problem_clarity return level low/medium/high/unknown, rationale, evidence_status estimate. Name at most five real, well-known competitors only when confident they exist; set verification_status unverified, and leave all numeric metrics null. If no specific competitors are known, set status insufficient and explain that specifically, with indirect category alternatives as INDIRECT entries. Keep comparisons empty. Provide estimates instead of unknown when useful; keep model estimates distinct from user inputs.
 
 Project data: {json.dumps(project_data, ensure_ascii=False)}"""
     try:
@@ -584,8 +593,8 @@ Project data: {json.dumps(project_data, ensure_ascii=False)}"""
         if not response.text:
             raise ValueError("Gemini returned an empty project analysis")
         raw = json.loads(response.text)
-        summary = str(raw.get("market_summary") or "").strip()
-        target = str(raw.get("target_market_description") or "").strip()
+        summary = str(raw.get("market_summary") or (raw.get("market_analysis") or {}).get("summary") or "").strip()
+        target = str(raw.get("target_market_description") or (raw.get("market_analysis") or {}).get("target_market_description") or "").strip()
         limitations = ["AI-generated from submitted project information; not externally researched or independently verified."]
         payload = {
             "schema_version": "2.0", "project_id": project_id,
@@ -609,6 +618,20 @@ Project data: {json.dumps(project_data, ensure_ascii=False)}"""
                                      "Source-backed opportunities, challenges, and domain signals"])),
                                  "assumptions": raw.get("assumptions") or [], "research_limitations": ["No external research was performed; competitor, market and domain judgments are AI estimates from model knowledge."], "sources": []},
         }
+        for section in ("market_analysis", "competitor_analysis", "domain_signals"):
+            if isinstance(raw.get(section), dict):
+                payload[section].update(raw[section])
+        payload["competitor_analysis"]["user_provided_competitors"] = submitted_competitors
+        competitors = payload["competitor_analysis"].get("competitors") or []
+        payload["competitor_analysis"]["competitors"] = competitors[:5]
+        if not competitors:
+            payload["competitor_analysis"].update({
+                "status": "insufficient",
+                "status_reason": "Specific competitors could not be identified from model knowledge",
+                "competitors": [{"name": "Spreadsheets and messaging apps as the current workaround",
+                                 "competitor_type": "INDIRECT", "verification_status": "unverified"}],
+            })
+        payload["quality_metadata"]["overall_confidence_level"] = "low"
         raw_analysis = {"market_analysis": payload["market_analysis"], "competitor_analysis": payload["competitor_analysis"], "domain_signals": payload["domain_signals"]}
         _sanitize_unsupported_qualitative(raw_analysis, [])
         payload["market_analysis"], payload["competitor_analysis"], payload["domain_signals"] = raw_analysis["market_analysis"], raw_analysis["competitor_analysis"], raw_analysis["domain_signals"]

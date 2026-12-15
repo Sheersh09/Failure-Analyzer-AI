@@ -87,6 +87,8 @@ class GrowthTrendsV2(BaseModel):
     def classified_trend_needs_references(self):
         if self.trend_direction != "unknown" and self.evidence_status == "insufficient_information":
             raise ValueError("Classified growth trends require evidence status")
+        if self.evidence_status == "source_verified" and not any(item.source_ids for item in self.yearly_series):
+            raise ValueError("source_verified growth trends require source references")
         return self
 
 

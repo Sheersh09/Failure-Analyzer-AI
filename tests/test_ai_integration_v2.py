@@ -141,7 +141,7 @@ def test_market_generation_is_ungrounded_and_preserves_project_facts(monkeypatch
     assert result.market_analysis.market_size.sam is None
     assert result.market_analysis.market_size.som is None
     assert result.market_analysis.growth_trends.trend_direction == "unknown"
-    assert result.competitor_analysis.competitors == []
+    assert result.competitor_analysis.competitors[0].competitor_type == "INDIRECT"
     assert result.competitor_analysis.user_provided_competitors == ["Submitted Co"]
     assert "no external research was performed" in " ".join(result.quality_metadata.research_limitations).lower()
 
@@ -252,9 +252,41 @@ def test_growth_direction_and_saturation_require_sourced_context():
     with pytest.raises(ValueError, match="require evidence status"):
         GrowthTrendsV2(trend_direction="high_growth")
     assert GrowthTrendsV2(trend_direction="high_growth", evidence_status="estimate").trend_direction == "high_growth"
+    with pytest.raises(ValueError, match="source_verified growth trends require"):
+        GrowthTrendsV2(trend_direction="high_growth", evidence_status="source_verified")
     with pytest.raises(ValueError, match="require evidence status"):
         CompetitorAnalysisV2(status="found", saturation_level="high")
     assert CompetitorAnalysisV2(saturation_level="high", saturation_evidence_status="estimate").saturation_level == "high"
+
+
+def test_estimated_market_inputs_score_market_and_competitive_advantage():
+    project = SimpleNamespace(runway_months=12, target_launch_months=6, current_stage="MVP", team_size=2,
+                              founder_commitment="Full-time", team_roles_covered=["Engineering"])
+    market = {"schema_version": "2.0",
+        "competitor_analysis": {"status": "insufficient", "saturation_level": "moderate",
+            "saturation_evidence_status": "estimate", "competitors": [],
+            "differentiation_assessment": {"level": "moderate", "rationale": "Distinct workflow.",
+                "evidence_status": "estimate", "source_ids": []}},
+        "market_analysis": {"growth_trends": {"trend_direction": "moderate_growth", "evidence_status": "estimate", "yearly_series": []}},
+        "domain_signals": {
+            "technical_complexity": {"level": "medium", "rationale": "Several integrations.", "evidence_status": "estimate"},
+            "regulatory_exposure": {"level": "low", "rationale": "Limited regulation.", "evidence_status": "estimate"},
+            "operational_complexity": {"level": "medium", "rationale": "Moderate delivery.", "evidence_status": "estimate"},
+            "problem_clarity": {"level": "high", "rationale": "Clear need.", "evidence_status": "estimate"},
+        }}
+    risk = feasibility.calculate_risk_v2(project, market)
+    feasible = feasibility.calculate_feasibility_v2(project, market)
+    assert risk.categories["market"].score == 43 and risk.categories["market"].basis == "estimated"
+    assert risk.scoring_coverage_pct == 100
+    assert feasible.assessment_metrics["competitive_advantage"].score == 55
+
+
+def test_model_competitors_and_user_competitors_stay_separate():
+    from services.ai_models import CompetitorAnalysisV2
+    market = CompetitorAnalysisV2(status="partial", competitors=[{"name": "AI suggestion", "competitor_type": "DIRECT"}],
+                                  user_provided_competitors=["User company"])
+    assert market.competitors[0].verification_status == "unverified"
+    assert market.user_provided_competitors == ["User company"]
 
 
 def test_estimated_domain_signal_can_be_unreferenced_but_unknown_ids_are_rejected():
@@ -310,7 +342,7 @@ def test_ungrounded_analysis_persists_without_fabricated_sources(monkeypatch):
     result = gemini_service.generate_market_analysis_v2(SimpleNamespace(industry="Energy"), 2)
     assert result.research_status == "ungrounded"
     assert result.quality_metadata.sources == []
-    assert result.competitor_analysis.status == "unavailable"
+    assert result.competitor_analysis.status == "insufficient"
 
 
 def test_invalid_market_model_output_falls_back_to_stub(monkeypatch):
