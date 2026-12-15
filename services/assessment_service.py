@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from models import MarketAnalysis, Project, ProjectAssessment
 from schemas import AssessmentResponse, AssessmentResult
 from services.ai_models import AssessmentMetadata, AssessmentV2, MarketAnalysisV2
+from services.gemini_service import InvalidModelOutput
 from services.feasibility import (
     assess_feasibility,
     assess_risk,
@@ -96,6 +97,21 @@ def create_assessment(project: Project, db: Session) -> AssessmentResponse:
     )
 
 
+def _swot_failure_reason(exc: Exception) -> str:
+    code = getattr(exc, "code", None) if isinstance(exc, APIError) else None
+    if code == 429:
+        return "SWOT is unavailable: the Gemini quota was exceeded (429)."
+    if code in {500, 502, 503}:
+        return f"SWOT is temporarily unavailable: Gemini returned {code}."
+    if isinstance(exc, TimeoutError):
+        return "SWOT is unavailable: the Gemini request timed out."
+    if isinstance(exc, (SWOTGenerationError, InvalidModelOutput)):
+        return "SWOT is unavailable: Gemini returned invalid output."
+    if code is not None:
+        return f"SWOT is unavailable: Gemini returned an error ({code})."
+    return "SWOT is unavailable: the request to Gemini failed."
+
+
 class MarketAnalysisPrerequisiteError(RuntimeError):
     """The latest market analysis is missing, failed, legacy, or incompatible."""
 
@@ -124,39 +140,16 @@ def build_assessment_v2(
 
     try:
         swot = generate_swot_v2(project, market_data)
-    except APIError as exc:
-        if exc.code != 503:
-            raise
-
-        reason = (
-            "SWOT generation is temporarily unavailable "
-            "(Gemini returned 503); the deterministic assessment "
-            "is available without SWOT."
-        )
+    except Exception as exc:  # SWOT is optional; never discard the scores already calculated.
+        logger.warning("SWOT generation failed for project %s: %r", project.id, exc)
         swot = {
             "status": "unavailable",
             "strengths": [],
             "weaknesses": [],
             "opportunities": [],
             "threats": [],
-            "limitation": reason,
-        }
-    except SWOTGenerationError:
-        logger.exception(
-            "Invalid SWOT output for project %s",
-            project.id,
-        )
-        reason = (
-            "SWOT generation returned invalid output; "
-            "the deterministic assessment is available without SWOT."
-        )
-        swot = {
-            "status": "unavailable",
-            "strengths": [],
-            "weaknesses": [],
-            "opportunities": [],
-            "threats": [],
-            "limitation": reason,
+            "limitation": _swot_failure_reason(exc)
+            + " The risk, feasibility and success scores are unaffected; retry later for SWOT.",
         }
 
     missing = [
@@ -198,7 +191,7 @@ def build_assessment_v2(
         coverage = "low"
 
     limitations = list(market.quality_metadata.research_limitations)
-    if swot.get("status") == "unavailable":
+    if swot.get("status") in {"unavailable", "partial"}:
         limitations.append(swot["limitation"])
     limitations = list(dict.fromkeys(limitations))
 

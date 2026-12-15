@@ -179,6 +179,7 @@ def calculate_risk_v2(project, market_analysis: dict | None) -> RiskAssessmentV2
     financial_missing.extend(_runway_missing(project))
     financial_missing.append("secured funding / operating-cost evidence")
     financial = _risk_category([("Runway compared with target launch (proxy)", runway, [])], 1, financial_missing)
+    financial.basis = "user_provided" if runway is not None else "unknown"
 
     market_factors = []
     market_evidence_statuses = []
@@ -247,13 +248,24 @@ def calculate_risk_v2(project, market_analysis: dict | None) -> RiskAssessmentV2
                                                 ("founder_commitment", commitment_map.get(_get(project, "founder_commitment"))),
                                                 ("team_size", team_score), ("problem_clarity signal", _signal_value(clarity, inverse=True))) if score is None]
     execution = _risk_category(execution_factors, 4, execution_missing)
+    clarity_status = clarity.get("evidence_status") if _signal_value(clarity, inverse=True) is not None else None
+    user_scored = any(score is not None for _, score, _ in execution_factors[:3])
+    if clarity_status == "estimate":
+        execution.basis = "estimated"
+    elif clarity_status == "source_verified" and not user_scored:
+        execution.basis = "sourced"
+    elif user_scored or clarity_status is not None:
+        execution.basis = "user_provided"
 
     categories = {"financial": financial, "market": market_category, "technical": technical,
                   "operational": operational, "execution": execution}
     score, coverage, _ = _weighted_aggregate(categories, RISK_WEIGHTS, 3, 70)
     return RiskAssessmentV2(
         overall_risk_score=score, risk_level=_risk_level(score), categories=categories,
-        key_risk_factors=list(dict.fromkeys(f for category in categories.values() for f in category.key_factors)),
+        # Highest-risk categories first; unscored categories contribute no factors.
+        key_risk_factors=list(dict.fromkeys(
+            f for category in sorted(categories.values(), key=lambda item: -(item.score or 0))
+            for f in category.key_factors)),
         scoring_coverage_pct=coverage,
     )
 
