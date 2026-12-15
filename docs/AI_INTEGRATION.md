@@ -13,9 +13,10 @@ This guide describes the V2 AI services and the integration contract used by Mil
 ### `services/gemini_service.py`
 
 - `generate_market_analysis_v2(project, project_id)` receives project information and returns validated MarketAnalysisV2.
-- Uses ordinary Gemini generation to create a qualitative summary from submitted project information and marks the result `ungrounded`.
-- Unsupported market figures, sources, external research, and evidence confidence remain null, unknown, or empty; submitted competitors remain separate from verified competitors.
-- Unsupported market figures are nulled; non-USD values are not converted because no FX provider is configured.
+- Uses one ordinary Gemini JSON generation call, with no Search grounding, and marks the result `ungrounded` with empty sources and low overall confidence.
+- The model supplies explicitly labeled estimates for domain signals, saturation, trend, differentiation, and bottom-up TAM/SAM/SOM. Competitors remain unverified, user-submitted names stay separate from AI suggestions, and competitor metrics/yearly observations stay null or empty.
+- `estimate` is an unverified AI judgment and needs no source IDs. `source_verified` requires registered IDs. Invalid model output returns the empty stub with a limitation; API/auth/timeout failures keep their existing behavior.
+- Market-size estimates include a bottom-up formula, assumptions, low/high values, and deterministic bounds. Non-USD values are not converted because no FX provider is configured.
 
 ### `services/feasibility.py`
 
@@ -56,13 +57,13 @@ This guide describes the V2 AI services and the integration contract used by Mil
 
 ### Milestone 1 — Market Analysis
 
-The analysis POST calls ordinary Gemini generation with project information and validates a qualitative MarketAnalysisV2 summary. It marks the result `ungrounded`, carries an explicit unverified limitation, and leaves unsupported figures, sources, competitors, and research confidence unavailable. The existing route saves the complete JSON in `MarketAnalysis.analysis_json` and its GET returns the latest stored JSON.
+The analysis POST makes one ordinary Gemini generation call with project information and validates the complete MarketAnalysisV2. It marks the result `ungrounded`, returns no sources, reports low overall confidence, and labels model-knowledge judgments as estimates. Saturation/trend can feed Market risk, domain estimates can feed Technical/Operational risk, and estimated differentiation can feed Competitive Advantage. TAM/SAM/SOM are guarded bottom-up estimates and do not feed scoring. The existing route saves the complete JSON in `MarketAnalysis.analysis_json` and its GET returns the latest stored JSON.
 
-The Research Agent first uses relevant source-backed MarketAnalysisV2 evidence and preserves valid source references. If evidence is insufficient, it uses ordinary Gemini generation and returns `ungrounded`, with no source IDs or citations and a clear unverified limitation. Ungrounded output is not treated as external evidence. Market-derived assessment scores require source-backed evidence; unsupported dimensions remain unknown or unscored. Recommendations, mitigations, and SWOT use ordinary Gemini generation, while Finance and What-If remain deterministic.
+The Research Agent first uses relevant source-backed MarketAnalysisV2 evidence and preserves valid source references. If evidence is insufficient, it uses ordinary Gemini generation and returns `ungrounded`, with no source IDs or citations and a clear unverified limitation. Ungrounded output is not treated as external evidence. Market-derived assessment scores may use labeled estimates; source-verified content still requires registered references. Recommendations, mitigations, and SWOT use ordinary Gemini generation, while Finance and What-If remain deterministic.
 
 ### Milestone 2 — Assessment
 
-The V2 builder accepts project data and MarketAnalysisV2 JSON supplied by the backend. It calculates risk and feasibility deterministically, calculates a success index only when both aggregates meet coverage requirements, and asks Gemini for validated SWOT points using ordinary generation. Ungrounded MarketAnalysisV2 summaries are not treated as verified evidence. Missing fields and insufficient evidence remain missing or null.
+The V2 builder accepts project data and MarketAnalysisV2 JSON supplied by the backend. It calculates risk and feasibility deterministically, calculates a success index only when both aggregates meet coverage requirements, and asks Gemini for validated SWOT points using ordinary generation. SWOT uses `user_provided` for submitted facts, `estimate` for model judgments, and `source_verified` only with registered references. Invalid references are removed and the affected point is downgraded. Missing fields and insufficient evidence remain missing or null.
 
 The V2 assessment API is connected through `POST /v2/projects/{project_id}/assessment` and `GET /v2/projects/{project_id}/assessment`. It stores immutable `AssessmentV2` snapshots in `project_assessments_v2`. The V1 POST/GET API remains available for existing records.
 

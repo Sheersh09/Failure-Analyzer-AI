@@ -155,7 +155,8 @@ Use assumption for clearly labeled reasoning that is not a verified fact. Use
 insufficient_information when neither supplied facts nor registered evidence support a point.
 Only use source_verified when evidence_refs contains at least one listed source ID
 that supports that exact point. Never guess, copy, or invent a source ID. Estimates
-also require source references. Use only project facts and the stored MarketAnalysis below. Do not invent facts or
+need no references. Model-knowledge claims are estimates. Do not invent numeric
+figures; use only submitted figures or clearly labeled market estimates. Use only project facts and the stored MarketAnalysis below. Do not invent facts or
 competitors. When competitor status is insufficient, do not make competitor claims.
 Use MarketAnalysis confidence, sources, assumptions and missing information as limits.
 Every source_verified point must cite one or more listed source IDs. Do not pad a
@@ -214,22 +215,17 @@ MarketAnalysis: {json.dumps(market_context, ensure_ascii=False)}
                     )
 
                 refs = point.get("evidence_refs", [])
-                if not isinstance(refs, list) or any(
-                    not isinstance(ref, str) or ref not in valid_ids
-                    for ref in refs
-                ):
+                if not isinstance(refs, list) or any(not isinstance(ref, str) for ref in refs):
                     raise ValueError(
-                        f"{quadrant} contains an unknown evidence reference"
+                        f"{quadrant} contains an invalid evidence reference"
                     )
-
-                if point["evidence_status"] in {
-                    "source_verified", "estimate"
-                } and not refs:
-                    point["evidence_status"] = "insufficient_information"
-                    point["evidence_refs"] = []
-                    point["text"] = (
-                        f"Insufficient supporting evidence: {point['text']}"
-                    )
+                unknown = set(refs) - valid_ids
+                if unknown:
+                    point["evidence_refs"] = [ref for ref in refs if ref in valid_ids]
+                    if point["evidence_status"] == "source_verified":
+                        point["evidence_status"] = "estimate"
+                if point["evidence_status"] == "source_verified" and not point.get("evidence_refs"):
+                    point["evidence_status"] = "estimate"
 
         return result
     except (ValueError, TypeError) as exc:

@@ -524,6 +524,7 @@ def _guard_market_size(raw: dict[str, Any]) -> list[str]:
     for name, estimate in estimates.items():
         if not isinstance(estimate, dict):
             continue
+        estimate["confidence_level"] = "low"
         value = estimate.get("value")
         low, high = estimate.get("value_low"), estimate.get("value_high")
         if value is not None and (not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0):
@@ -558,6 +559,12 @@ def _sanitize_unsupported_numbers(raw: dict[str, Any], sources: list[dict[str, A
     limitations: list[str] = []
     market = raw.setdefault("market_analysis", {})
     size = market.setdefault("market_size", {})
+    for name in ("tam", "sam", "som"):
+        estimate = size.get(name)
+        if isinstance(estimate, dict) and estimate.get("evidence_status") == "source_verified" and not estimate.get("source_ids"):
+            estimate["evidence_status"] = "estimate"
+            estimate["source_ids"] = []
+            limitations.append(f"Source-unverified {name.upper()} was labeled as an estimate.")
     cagr_refs = size.get("cagr_source_ids") or []
     if size.get("cagr_pct") is not None and size.get("cagr_evidence_status") == "source_verified" and not _has_source_evidence(cagr_refs, sources):
         size["cagr_evidence_status"] = "estimate"

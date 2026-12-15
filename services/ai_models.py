@@ -77,12 +77,26 @@ class MarketSizeV2(BaseModel):
     cagr_source_ids: list[str] = Field(default_factory=list)
     cagr_evidence_status: Literal["source_verified", "estimate", "insufficient_information"] = "insufficient_information"
 
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_legacy_cagr_status(cls, value):
+        if isinstance(value, dict) and value.get("cagr_pct") is not None and "cagr_evidence_status" not in value:
+            value = {**value, "cagr_evidence_status": "source_verified" if value.get("cagr_source_ids") else "insufficient_information"}
+        return value
+
 
 class GrowthTrendsV2(BaseModel):
     trend_direction: Literal["declining", "stagnant", "moderate_growth", "high_growth", "unknown"] = "unknown"
     yearly_series: list[GrowthObservation] = Field(default_factory=list)
     summary: str = ""
     evidence_status: Literal["source_verified", "estimate", "insufficient_information"] = "insufficient_information"
+
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_legacy_trend_status(cls, value):
+        if isinstance(value, dict) and value.get("trend_direction", "unknown") != "unknown" and "evidence_status" not in value:
+            value = {**value, "evidence_status": "source_verified" if any(item.get("source_ids") for item in value.get("yearly_series", [])) else "insufficient_information"}
+        return value
 
     @model_validator(mode="after")
     def classified_trend_needs_references(self):
@@ -155,6 +169,14 @@ class CompetitorAnalysisV2(BaseModel):
     comparisons: list[CompetitorComparison] = Field(default_factory=list)
     differentiation_assessment: DifferentiationAssessment = Field(default_factory=DifferentiationAssessment)
     user_provided_competitors: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def preserve_legacy_saturation_status(cls, value):
+        if isinstance(value, dict) and value.get("saturation_level", "unknown") != "unknown" and "saturation_evidence_status" not in value:
+            sourced = any(item.get("verification_status") in {"verified", "partially_verified"} and item.get("source_ids") for item in value.get("competitors", []))
+            value = {**value, "saturation_evidence_status": "source_verified" if sourced else "insufficient_information"}
+        return value
 
     @model_validator(mode="after")
     def saturation_needs_competitor_evidence(self):
