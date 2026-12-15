@@ -14,3 +14,4 @@ numpy
 pandas
 scikit-learn==1.10.0
 joblib
+reportlab>=4.0

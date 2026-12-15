@@ -298,3 +298,77 @@ def test_invalid_linked_market_does_not_fall_back_to_newer_analysis(
 
     assert response.status_code == 409, response.text
     assert session.query(Milestone3AIResult).count() == 0
+
+
+@pytest.mark.parametrize("stage", ["recommendations", "mitigations"])
+@pytest.mark.parametrize(
+    "upstream_status, expected_status",
+    [
+        (503, 503),
+        (429, 502),
+        (504, 504),
+    ],
+)
+def test_generation_service_errors_preserve_saved_results(
+    milestone3_client,
+    monkeypatch,
+    stage,
+    upstream_status,
+    expected_status,
+):
+    client, session, project_id, _, _ = milestone3_client
+    path = (
+        f"/milestone3/projects/{project_id}"
+        "/recommendations-mitigations"
+    )
+
+    # Save a valid result first so failure must preserve it.
+    created = client.post(path)
+    assert created.status_code == 200, created.text
+    original = created.json()
+
+    error_class = (
+        milestone3.RecommendationServiceError
+        if stage == "recommendations"
+        else milestone3.MitigationServiceError
+    )
+    kind = {
+        503: "api_error",
+        429: "rate_limit",
+        504: "timeout",
+    }[upstream_status]
+
+    def fail_generation(**kwargs):
+        raise error_class(
+            "Private upstream error details",
+            kind=kind,
+            status_code=upstream_status,
+        )
+
+    monkeypatch.setattr(
+        milestone3,
+        f"generate_{stage}",
+        fail_generation,
+    )
+
+    response = client.post(path)
+
+    assert response.status_code == expected_status, response.text
+
+    if upstream_status == 503:
+        assert response.json() == {
+            "detail": (
+                "AI service is temporarily unavailable. "
+                "Please try again later."
+            )
+        }
+    else:
+        assert response.json() == {
+            "detail": "Milestone 3 AI analysis could not be generated."
+        }
+
+    assert session.query(Milestone3AIResult).count() == 1
+
+    loaded = client.get(path)
+    assert loaded.status_code == 200
+    assert loaded.json() == original
