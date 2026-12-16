@@ -53,7 +53,8 @@ def _optional_ml_risk(project: Project, project_id: int):
         return predict_project_risk(project)
     except (FileNotFoundError, ModuleNotFoundError, ImportError):
         logger.info(
-            "ML model or dependencies unavailable while generating report for project %d",
+            "ML model or dependencies unavailable while generating report "
+            "for project %d",
             project_id,
         )
         return None
@@ -174,7 +175,7 @@ def create_assessment_v2(
 ):
     project = require_project(project_id, db)
 
-    # Use the latest market-analysis attempt.
+    # Inspect the newest attempt to detect when older analysis is used.
     market = (
         db.query(MarketAnalysis)
         .filter(MarketAnalysis.project_id == project_id)
@@ -191,10 +192,34 @@ def create_assessment_v2(
             detail="Generate a V2 market analysis before assessment.",
         )
 
+    fallback_warning = None
+
     if market.status != "complete":
-        raise HTTPException(
-            status_code=409,
-            detail="The latest market analysis is not complete.",
+        latest_attempt_id = market.id
+
+        market = (
+            db.query(MarketAnalysis)
+            .filter(
+                MarketAnalysis.project_id == project_id,
+                MarketAnalysis.status == "complete",
+            )
+            .order_by(
+                MarketAnalysis.created_at.desc(),
+                MarketAnalysis.id.desc(),
+            )
+            .first()
+        )
+
+        if market is None:
+            raise HTTPException(
+                status_code=409,
+                detail="No complete market analysis is available.",
+            )
+
+        fallback_warning = (
+            f"Using older complete market analysis #{market.id} "
+            f"because the latest attempt #{latest_attempt_id} "
+            "is not complete. It may not reflect recent project changes."
         )
 
     payload = market.analysis_json
@@ -206,7 +231,7 @@ def create_assessment_v2(
         raise HTTPException(
             status_code=409,
             detail=(
-                "The latest market analysis uses a legacy or unsupported "
+                "The selected market analysis uses a legacy or unsupported "
                 "format. Generate a new V2 market analysis."
             ),
         )
@@ -218,7 +243,6 @@ def create_assessment_v2(
         )
 
     try:
-        # Reuse the AI service; do not duplicate scoring logic here.
         generated = build_assessment_v2(project, payload)
         result = AssessmentV2.model_validate(generated)
 
@@ -226,6 +250,12 @@ def create_assessment_v2(
             raise ValueError(
                 "Generated assessment project ID does not match."
             )
+
+        if fallback_warning:
+            result = result.model_copy(deep=True)
+            result.limitations = list(dict.fromkeys(
+                [*result.limitations, fallback_warning]
+            ))
 
         result_json = result.model_dump(mode="json")
 
@@ -379,12 +409,17 @@ def download_assessment_report(
 ):
     """Build a downloadable report from saved outputs without calling Gemini."""
     project = require_project(project_id, db)
+
     assessment = (
         db.query(ProjectAssessmentV2)
         .filter(ProjectAssessmentV2.project_id == project_id)
-        .order_by(ProjectAssessmentV2.created_at.desc(), ProjectAssessmentV2.id.desc())
+        .order_by(
+            ProjectAssessmentV2.created_at.desc(),
+            ProjectAssessmentV2.id.desc(),
+        )
         .first()
     )
+
     if assessment is None:
         raise HTTPException(
             status_code=404,
@@ -393,16 +428,28 @@ def download_assessment_report(
 
     try:
         result = AssessmentV2.model_validate(assessment.result_json)
+
         if result.project_id != project_id:
             raise ValueError("Assessment project ID does not match")
-    except (ValidationError, ValueError) as exc:
-        logger.exception("Invalid assessment for report, project %d", project_id)
-        raise HTTPException(status_code=500, detail="Saved assessment is invalid.") from exc
 
-    market_record = db.get(MarketAnalysis, assessment.market_analysis_id)
+    except (ValidationError, ValueError) as exc:
+        logger.exception(
+            "Invalid assessment for report, project %d",
+            project_id,
+        )
+        raise HTTPException(
+            status_code=500,
+            detail="Saved assessment is invalid.",
+        ) from exc
+
+    market_record = db.get(
+        MarketAnalysis,
+        assessment.market_analysis_id,
+    )
     market_data = (
         market_record.analysis_json
-        if market_record is not None and market_record.project_id == project_id
+        if market_record is not None
+        and market_record.project_id == project_id
         and isinstance(market_record.analysis_json, dict)
         else None
     )
@@ -413,10 +460,15 @@ def download_assessment_report(
             Milestone3AIResult.project_id == project_id,
             Milestone3AIResult.assessment_id == assessment.id,
         )
-        .order_by(Milestone3AIResult.created_at.desc(), Milestone3AIResult.id.desc())
+        .order_by(
+            Milestone3AIResult.created_at.desc(),
+            Milestone3AIResult.id.desc(),
+        )
         .first()
     )
+
     milestone3 = None
+
     if saved is not None:
         try:
             milestone3 = {
@@ -428,10 +480,12 @@ def download_assessment_report(
                 ).model_dump(mode="json"),
             }
         except ValidationError:
-            logger.exception("Ignoring invalid saved Milestone 3 report data for project %d", project_id)
+            logger.exception(
+                "Ignoring invalid saved Milestone 3 report data "
+                "for project %d",
+                project_id,
+            )
 
-    # ML is an optional report section; absence of its dependencies/artifact must
-    # not prevent the assessment report from being generated.
     ml_risk = _optional_ml_risk(project, project_id)
 
     report = build_assessment_report(
@@ -441,9 +495,13 @@ def download_assessment_report(
         milestone3,
         ml_risk,
     )
+
     filename = f"ventureanalyzer-assessment-{project_id}.pdf"
+
     return Response(
         content=report,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"'
+        },
     )
