@@ -248,24 +248,56 @@ def test_v2_invalid_market_prerequisites_do_not_call_ai(
     assert session.query(ProjectAssessmentV2).count() == 0
 
 
-def test_v2_failed_latest_market_does_not_use_older_success(
+def test_v2_failed_latest_market_uses_older_success_with_warning(
     setup, monkeypatch
 ):
     client, session, pid = setup
-    save_market(session, pid, {
+
+    older = save_market(session, pid, {
         "schema_version": "2.0",
         "project_id": pid,
     })
-    save_market(session, pid, None, status="failed")
+    failed = save_market(session, pid, None, status="failed")
 
-    def must_not_run(*args):
-        pytest.fail("An older analysis must not be silently reused")
+    # Explicit dates make selection deterministic.
+    older.created_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    failed.created_at = datetime(2026, 1, 2, tzinfo=timezone.utc)
+    session.commit()
+
+    expected = make_result(pid)
+    calls = []
+
+    def fake_builder(project, payload):
+        calls.append((project.id, payload))
+        return expected
 
     monkeypatch.setattr(
-        assessments, "build_assessment_v2", must_not_run
+        assessments, "build_assessment_v2", fake_builder
     )
+
     response = client.post(f"/v2/projects/{pid}/assessment")
-    assert response.status_code == 409
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    assert calls == [(pid, older.analysis_json)]
+
+    warning = (
+        f"Using older complete market analysis #{older.id} "
+        f"because the latest attempt #{failed.id} "
+        "is not complete. It may not reflect recent project changes."
+    )
+    assert warning in body["result"]["limitations"]
+
+    # The builder's result must not be mutated by the router.
+    assert warning not in expected.limitations
+
+    saved = session.get(ProjectAssessmentV2, body["assessment_id"])
+    assert saved.market_analysis_id == older.id
+    assert saved.result_json == body["result"]
+
+    loaded = client.get(f"/v2/projects/{pid}/assessment")
+    assert loaded.status_code == 200
+    assert loaded.json() == body
 
 
 @pytest.mark.parametrize(
@@ -360,7 +392,9 @@ def test_v2_get_rejects_corrupt_saved_payload(setup):
 def test_assessment_report_download_contains_saved_v2_result(
     setup, monkeypatch
 ):
-    client, session, pid, _, _, _ = prepare_generation(setup, monkeypatch)
+    client, session, pid, _, _, _ = prepare_generation(
+        setup, monkeypatch
+    )
     project = session.get(Project, pid)
     project.project_name = "<script>unsafe</script> Venture"
     project.description = "A project description for the report."
@@ -368,13 +402,21 @@ def test_assessment_report_download_contains_saved_v2_result(
 
     created = client.post(f"/v2/projects/{pid}/assessment")
     assert created.status_code == 200
-    monkeypatch.setattr(assessments, "_optional_ml_risk", lambda *_: None)
+
+    monkeypatch.setattr(
+        assessments, "_optional_ml_risk", lambda *_: None
+    )
 
     response = client.get(f"/projects/{pid}/assessment-report")
 
     assert response.status_code == 200
-    assert response.headers["content-type"].startswith("application/pdf")
-    assert f"attachment; filename=\"ventureanalyzer-assessment-{pid}.pdf\"" in response.headers["content-disposition"]
+    assert response.headers["content-type"].startswith(
+        "application/pdf"
+    )
+    assert (
+        f'attachment; filename="ventureanalyzer-assessment-{pid}.pdf"'
+        in response.headers["content-disposition"]
+    )
     assert response.content.startswith(b"%PDF-")
     assert response.content.rstrip().endswith(b"%%EOF")
 
@@ -385,20 +427,44 @@ def test_assessment_report_requires_a_saved_v2_assessment(setup):
     response = client.get(f"/projects/{pid}/assessment-report")
 
     assert response.status_code == 404
-    assert "Generate an Assessment V2" in response.json()["detail"]
+    assert (
+        "Generate an Assessment V2"
+        in response.json()["detail"]
+    )
 
 
-def test_unavailable_market_analysis_is_saved_as_failed(setup, monkeypatch):
+def test_unavailable_market_analysis_is_saved_as_failed(
+    setup, monkeypatch
+):
     from types import SimpleNamespace
+
     from services.gemini_service import _empty_analysis
 
     client, session, project_id = setup
-    monkeypatch.setattr(analysis, "ProjectCreate", lambda **kwargs: SimpleNamespace(**kwargs))
-    monkeypatch.setattr(analysis, "generate_market_analysis_v2",
-                        lambda _project, pid: _empty_analysis(pid, "mock", [], "Invalid output."))
 
-    response = client.post(f"/projects/{project_id}/market-analysis")
+    monkeypatch.setattr(
+        analysis,
+        "ProjectCreate",
+        lambda **kwargs: SimpleNamespace(**kwargs),
+    )
+    monkeypatch.setattr(
+        analysis,
+        "generate_market_analysis_v2",
+        lambda _project, pid: _empty_analysis(
+            pid, "mock", [], "Invalid output."
+        ),
+    )
+
+    response = client.post(
+        f"/projects/{project_id}/market-analysis"
+    )
 
     assert response.status_code == 502
-    saved = session.query(MarketAnalysis).filter_by(project_id=project_id).one()
-    assert saved.status == "failed" and saved.analysis_json is None
+
+    saved = (
+        session.query(MarketAnalysis)
+        .filter_by(project_id=project_id)
+        .one()
+    )
+    assert saved.status == "failed"
+    assert saved.analysis_json is None
