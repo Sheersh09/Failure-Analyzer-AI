@@ -217,6 +217,15 @@ def call_api(path, method="GET", data=None, timeout=15):
         return json.loads(response.read().decode("utf-8"))
 
 
+def call_api_bytes(path, method="GET", data=None, timeout=15):
+    """Call an API endpoint that returns binary content such as a PDF."""
+    body = json.dumps(data).encode("utf-8") if data is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    request = Request(f"{API_URL}{path}", data=body, headers=headers, method=method)
+    with urlopen(request, timeout=timeout) as response:
+        return response.read()
+
+
 def _badge(label: str, color: str) -> str:
     return (
         f'<span style="background-color:{color};color:white;border-radius:999px;'

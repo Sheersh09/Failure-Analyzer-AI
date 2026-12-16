@@ -5,7 +5,7 @@ from urllib.error import HTTPError, URLError
 
 import streamlit as st
 
-from frontend.utils import call_api, page_header, score_card
+from frontend.utils import call_api, call_api_bytes, page_header, score_card
 
 
 LEVEL_COLORS = {
@@ -240,6 +240,25 @@ def page_risk():
             file_name=f"ventureanalyzer-assessment-v2-{int(project_id)}.json",
             mime="application/json",
         )
+        try:
+            report_pdf = call_api_bytes(
+                f"/projects/{int(project_id)}/assessment-report",
+                "GET",
+                timeout=30,
+            )
+            st.download_button(
+                "Download consolidated assessment PDF",
+                data=report_pdf,
+                file_name=f"ventureanalyzer-assessment-{int(project_id)}.pdf",
+                mime="application/pdf",
+            )
+        except HTTPError as error:
+            if error.code == 404:
+                st.info("Generate Assessment V2 before downloading the consolidated report.")
+            else:
+                st.warning(f"The consolidated report is unavailable (backend error {error.code}).")
+        except (URLError, TimeoutError):
+            st.warning("Could not reach the report service. The assessment is still available above.")
         if st.button("Open Recommendations & Mitigations"):
             st.session_state["page"] = "Recommendations"
             st.session_state["current_project_id"] = int(project_id)

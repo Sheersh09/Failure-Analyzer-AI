@@ -4,7 +4,15 @@ from urllib.error import HTTPError, URLError
 
 import streamlit as st
 
-from frontend.utils import call_api, page_header, show_analysis
+from frontend.utils import call_api, page_header, score_card, show_analysis
+
+
+ML_LEVEL_COLORS = {
+    "low": "#15803D",
+    "moderate": "#D97706",
+    "high": "#DC2626",
+    "critical": "#991B1B",
+}
 
 
 def _date(value):
@@ -63,6 +71,39 @@ def page_projects():
 
     default_id = int(st.session_state.get("projects_selected_id") or current or projects[0].get("id"))
     selected_id = st.number_input("Project ID", min_value=1, step=1, value=default_id, key="projects_id_input")
+    if st.button("Load ML risk estimate", use_container_width=True):
+        try:
+            st.session_state["ml_risk"] = call_api(
+                f"/projects/{int(selected_id)}/ml-risk",
+                "GET",
+                timeout=15,
+            )
+            st.session_state["ml_risk_project_id"] = int(selected_id)
+        except HTTPError as error:
+            if error.code == 404:
+                st.warning("This project could not be found.")
+            elif error.code == 503:
+                st.warning("The ML risk model is currently unavailable.")
+            else:
+                st.error(f"ML risk estimate failed (backend error {error.code}).")
+        except (URLError, TimeoutError, json.JSONDecodeError):
+            st.error("Could not reach the ML risk service.")
+    if st.session_state.get("ml_risk_project_id") == int(selected_id):
+        ml_risk = st.session_state.get("ml_risk") or {}
+        with st.container(border=True):
+            st.subheader("ML Risk Estimate")
+            st.caption("Separate machine-learning estimate; it is not the Assessment V2 risk score.")
+            ml_cols = st.columns(3)
+            with ml_cols[0]:
+                score_card("Risk Score", str(ml_risk.get("risk_score", "N/A")), "0–100", "#5146D8")
+                if isinstance(ml_risk.get("risk_score"), (int, float)):
+                    st.progress(max(0.0, min(1.0, ml_risk["risk_score"] / 100)))
+            with ml_cols[1]:
+                level = str(ml_risk.get("risk_level") or "unknown")
+                score_card("Risk Level", level.title(), "ML estimate", ML_LEVEL_COLORS.get(level, "#6B7280"))
+            with ml_cols[2]:
+                score_card("Model", str(ml_risk.get("model") or "Unknown"), "Model name", "#475467")
+
     if st.button("Refresh workspace status", use_container_width=True):
         st.session_state["workspace_status_project_id"] = int(selected_id)
         st.session_state["workspace_status"] = [
