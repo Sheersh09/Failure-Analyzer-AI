@@ -1,10 +1,11 @@
+import html
 import json
 from datetime import datetime
 from urllib.error import HTTPError, URLError
 
 import streamlit as st
 
-from frontend.utils import call_api, page_header, score_card, show_analysis
+from frontend.utils import _badge, call_api, navigate_to, page_header, score_card, show_analysis, va_loader
 
 
 ML_LEVEL_COLORS = {
@@ -37,7 +38,8 @@ def _resource_status(path, label):
 def page_projects():
     page_header("My Projects", "A focused view of the ventures you have submitted and the intelligence available for each one.")
     try:
-        projects = call_api("/projects") or []
+        with va_loader("Loading saved projects..."):
+            projects = call_api("/projects") or []
     except (HTTPError, URLError, TimeoutError, json.JSONDecodeError):
         st.error("We could not load your projects. Check the API connection in System Status and try again.")
         return
@@ -54,30 +56,55 @@ def page_projects():
     if not projects:
         st.markdown("<div class='va-empty'><h3>Your workspace is ready</h3><p class='va-muted'>Submit your first project to start building a market and risk intelligence profile.</p></div>", unsafe_allow_html=True)
         if st.button("Submit a project", type="primary"):
-            st.session_state["page"] = "Submit Project"
-            st.rerun()
+            navigate_to("Submit Project")
         return
 
     st.markdown("<p class='va-section-label'>Portfolio</p><p class='va-table-note'>Select a project to inspect its latest market analysis.</p>", unsafe_allow_html=True)
+    search_query = st.text_input(
+        "Filter portfolio",
+        placeholder="Search by project name, type, or industry...",
+        key="projects_search_filter",
+    ).strip().lower()
     rows = [{"ID": p.get("id"), "Project": p.get("project_name") or "Untitled", "Type": p.get("project_type") or "—", "Industry": p.get("industry") or "—", "Submitted": _date(p.get("created_at", ""))} for p in projects]
+    filtered_rows = [
+        row for row in rows
+        if not search_query
+        or search_query in str(row["Project"]).lower()
+        or search_query in str(row["Type"]).lower()
+        or search_query in str(row["Industry"]).lower()
+        or search_query in str(row["ID"])
+    ]
+    if not filtered_rows:
+        st.info("No projects match your filter. Clear the search box to show all projects.")
+        filtered_rows = rows
     try:
-        event = st.dataframe(rows, use_container_width=True, hide_index=True, on_select="rerun", selection_mode="single-row", key="projects_table")
+        event = st.dataframe(filtered_rows, use_container_width=True, hide_index=True, on_select="rerun", selection_mode="single-row", key="projects_table")
     except TypeError:
-        st.dataframe(rows, use_container_width=True, hide_index=True)
+        st.dataframe(filtered_rows, use_container_width=True, hide_index=True)
         event = None
     picked = list(getattr(getattr(event, "selection", None), "rows", []) or [])
-    if picked:
-        st.session_state["projects_selected_id"] = int(rows[picked[0]]["ID"])
+    if picked and picked[0] < len(filtered_rows):
+        st.session_state["projects_selected_id"] = int(filtered_rows[picked[0]]["ID"])
 
     default_id = int(st.session_state.get("projects_selected_id") or current or projects[0].get("id"))
     selected_id = st.number_input("Project ID", min_value=1, step=1, value=default_id, key="projects_id_input")
+    selected_project = next((item for item in projects if item.get("id") == int(selected_id)), {})
+    if selected_project:
+        st.markdown(
+            f"<div class='va-callout' style='margin:6px 0 12px'>"
+            f"<strong>Selected:</strong> #{int(selected_id)} · {html.escape(str(selected_project.get('project_name') or 'Untitled'))} "
+            f"<span style='color:#667085'>({html.escape(str(selected_project.get('project_type') or 'Project'))} · {html.escape(str(selected_project.get('industry') or 'Unspecified industry'))})</span>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
     if st.button("Load ML risk estimate", use_container_width=True):
         try:
-            st.session_state["ml_risk"] = call_api(
-                f"/projects/{int(selected_id)}/ml-risk",
-                "GET",
-                timeout=15,
-            )
+            with va_loader("Loading ML risk estimate..."):
+                st.session_state["ml_risk"] = call_api(
+                    f"/projects/{int(selected_id)}/ml-risk",
+                    "GET",
+                    timeout=15,
+                )
             st.session_state["ml_risk_project_id"] = int(selected_id)
         except HTTPError as error:
             if error.code == 404:
@@ -106,13 +133,22 @@ def page_projects():
 
     if st.button("Refresh workspace status", use_container_width=True):
         st.session_state["workspace_status_project_id"] = int(selected_id)
-        st.session_state["workspace_status"] = [
-            _resource_status(f"/v2/projects/{int(selected_id)}/assessment", "Assessment V2"),
-            _resource_status(f"/milestone3/projects/{int(selected_id)}/recommendations-mitigations", "Recommendations"),
-            _resource_status(f"/projects/{int(selected_id)}/roadmap", "Roadmap"),
-        ]
+        with va_loader("Checking workspace status..."):
+            st.session_state["workspace_status"] = [
+                _resource_status(f"/v2/projects/{int(selected_id)}/assessment", "Assessment V2"),
+                _resource_status(f"/milestone3/projects/{int(selected_id)}/recommendations-mitigations", "Recommendations"),
+                _resource_status(f"/projects/{int(selected_id)}/roadmap", "Roadmap"),
+            ]
     if st.session_state.get("workspace_status_project_id") == int(selected_id) and st.session_state.get("workspace_status"):
+        badges_html = " ".join(
+            _badge(
+                item,
+                "#15803D" if "Available" in item else ("#D97706" if "Not generated" in item else "#DC2626"),
+            )
+            for item in st.session_state["workspace_status"]
+        )
         st.caption(" · ".join(st.session_state["workspace_status"]))
+        st.markdown(badges_html, unsafe_allow_html=True)
 
     nav_cols = st.columns(3)
     for col, page, label in zip(
@@ -122,8 +158,9 @@ def page_projects():
     ):
         if col.button(label, use_container_width=True):
             st.session_state["current_project_id"] = int(selected_id)
-            st.session_state["page"] = page
-            st.rerun()
+            if selected_project.get("project_name"):
+                st.session_state["current_project_name"] = selected_project["project_name"]
+            navigate_to(page)
 
     view_col, retry_col = st.columns([1, 1])
     with view_col:
@@ -135,7 +172,8 @@ def page_projects():
         return
     selected_project = next((item for item in projects if item.get("id") == int(selected_id)), {})
     try:
-        result = call_api(f"/projects/{int(selected_id)}/market-analysis", "POST" if retry_analysis else "GET", timeout=120 if retry_analysis else 15)
+        with va_loader("Regenerating market analysis..." if retry_analysis else "Loading latest market analysis..."):
+            result = call_api(f"/projects/{int(selected_id)}/market-analysis", "POST" if retry_analysis else "GET", timeout=120 if retry_analysis else 15)
         if result.get("analysis"):
             show_analysis(result["analysis"], project_name=selected_project.get("project_name"), analysis_status=result.get("status", "complete"))
         else:
