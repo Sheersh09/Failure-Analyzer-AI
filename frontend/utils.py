@@ -1,3 +1,7 @@
+# From Uiverse.io by PriyanshuGupta28 - https://uiverse.io/PriyanshuGupta28/calm-earwig-94
+# MIT License, Copyright (c) PriyanshuGupta28 (Priyanshu Gupta)
+
+from contextlib import contextmanager
 import html
 import json
 import os
@@ -11,11 +15,46 @@ API_URL = os.getenv("API_URL", "http://127.0.0.1:8000").rstrip("/")
 STYLES = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap');
-:root { --ink:#172033; --muted:#667085; --line:#E6E8EC; --paper:#FCFBF9; --panel:#FFFFFF; --accent:#5146D8; --nav:#111827; }
-html, body, [class*="css"] { font-family:'DM Sans', sans-serif; color:var(--ink); }
-body { background:var(--paper); }
+:root {
+    --ink: #172033;
+    --muted: #667085;
+    --line: #E6E8EC;
+    --paper: #F6F4F1;
+    --panel: #FFFFFF;
+    --accent: #4F46E5;
+    --accent-soft: #EEF2FF;
+    --nav: #0F172A;
+}
+
+@keyframes va-fade-up {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes va-pulse-green {
+    0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.65); }
+    70% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+}
+
+@keyframes va-pulse-red {
+    0% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0.55); }
+    70% { box-shadow: 0 0 0 7px rgba(248, 113, 113, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(248, 113, 113, 0); }
+}
+
+html, body, [class*="css"] {
+    font-family: 'DM Sans', sans-serif;
+    color: var(--ink);
+}
+body {
+    background: var(--paper);
+}
+
+/* Sidebar styling */
 section[data-testid="stSidebar"] {
-    background: #111827;
+    background: linear-gradient(180deg, #0F172A 0%, #111827 100%);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
 }
 section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
 section[data-testid="stSidebar"] [data-testid="stCaptionContainer"],
@@ -26,40 +65,75 @@ section[data-testid="stSidebar"] hr {
     border-color: rgba(255, 255, 255, 0.12);
 }
 section[data-testid="stSidebar"] .stButton button {
-    border-radius: 8px;
+    border-radius: 10px;
     font-weight: 600;
-    min-height: 2.5rem;
+    min-height: 2.6rem;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+                background-color 0.2s ease,
+                border-color 0.2s ease,
+                box-shadow 0.2s ease;
 }
 section[data-testid="stSidebar"] button[kind="secondary"],
 section[data-testid="stSidebar"] button[data-testid="stBaseButton-secondary"] {
     background: rgba(255, 255, 255, 0.04);
     color: #E8EDF5;
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+section[data-testid="stSidebar"] button[kind="secondary"]:hover,
+section[data-testid="stSidebar"] button[data-testid="stBaseButton-secondary"]:hover {
+    background: rgba(99, 102, 241, 0.16);
+    border-color: rgba(129, 140, 248, 0.55);
+    color: #FFFFFF;
+    transform: translateX(3px);
 }
 section[data-testid="stSidebar"] button[kind="primary"],
 section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] {
-    background: #4F46E5;
+    background: linear-gradient(135deg, #4F46E5 0%, #6366F1 100%);
     color: #FFFFFF;
-    border: 1px solid #4F46E5;
+    border: 1px solid rgba(165, 180, 252, 0.45);
+    box-shadow: 0 6px 18px rgba(79, 70, 229, 0.35);
 }
+section[data-testid="stSidebar"] button[kind="primary"]:hover,
+section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"]:hover {
+    transform: translateX(2px);
+    box-shadow: 0 8px 22px rgba(79, 70, 229, 0.45);
+}
+
 .block-container {
-    padding-top: 2.5rem;
+    padding-top: 2.2rem;
     padding-bottom: 3.5rem;
     max-width: 1180px;
 }
-.va-brand-lockup { display:flex; gap:10px; align-items:center; margin-bottom:20px; }
-.va-mark { display:grid; place-items:center; width:34px; height:34px; border-radius:9px; background:#6C63E8; color:#fff; font:800 12px Manrope,sans-serif; letter-spacing:-.06em; }
+
+.va-brand-lockup {
+    display: flex;
+    gap: 11px;
+    align-items: center;
+    margin-bottom: 18px;
+}
+.va-mark {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #6366F1 0%, #4F46E5 100%);
+    color: #fff;
+    font: 800 12px Manrope, sans-serif;
+    letter-spacing: -0.06em;
+    box-shadow: 0 4px 14px rgba(99, 102, 241, 0.4);
+}
 .va-brand {
     color: #FFFFFF;
-    font-size: 1.3rem;
+    font-size: 1.25rem;
     font-weight: 700;
     letter-spacing: -0.02em;
     line-height: 1.2;
 }
 .va-brand-sub {
-    color: #A9B4CC;
-    font-size: 0.86rem;
-    margin: 4px 0 18px;
+    color: #94A3B8;
+    font-size: 0.82rem;
+    margin: 3px 0 0;
 }
 .va-nav-label {
     color: #8B97B3;
@@ -70,102 +144,608 @@ section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"] {
     margin-bottom: 8px;
 }
 .va-status {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 8px;
-    color: #D5DCEC;
-    font-size: 0.86rem;
+    gap: 9px;
+    padding: 7px 12px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: #E2E8F0;
+    font-size: 0.83rem;
     font-weight: 600;
 }
-.va-status span {
+.va-status-dot {
     width: 8px;
     height: 8px;
-    border-radius: 99px;
+    border-radius: 999px;
     display: inline-block;
+    flex-shrink: 0;
+}
+.va-status-dot-live {
+    animation: va-pulse-green 1.8s infinite;
+}
+.va-status-dot-down {
+    animation: va-pulse-red 2s infinite;
+}
+.va-sidebar-chip {
+    margin-top: 10px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(99, 102, 241, 0.12);
+    border: 1px solid rgba(129, 140, 248, 0.28);
+    color: #E0E7FF;
+    font-size: 0.8rem;
+    line-height: 1.35;
+}
+
+/* Executive Hero Header */
+.va-hero {
+    position: relative;
+    padding: 20px 24px 18px;
+    margin-bottom: 18px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, #FFFFFF 0%, #F5F6FF 100%);
+    border: 1px solid #E2E5F1;
+    border-left: 4px solid #4F46E5;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+    animation: va-fade-up 0.3s ease-out;
 }
 .va-kicker {
-    color: #5B55C9;
-    font-size: 0.75rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #4F46E5;
+    background: #EEF2FF;
+    border: 1px solid #E0E7FF;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 0.72rem;
     font-weight: 700;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.07em;
     text-transform: uppercase;
-    margin: 0 0 4px;
+    margin: 0 0 8px;
 }
 .va-title {
-    color: #172033;
-    font-family:Manrope,sans-serif;
-    font-size: 2.35rem;
-    font-weight: 700;
+    color: #0F172A;
+    font-family: Manrope, sans-serif;
+    font-size: 2.15rem;
+    font-weight: 800;
     letter-spacing: -0.03em;
     line-height: 1.15;
-    margin: 0 0 2px;
+    margin: 0 0 6px;
+}
+.va-page-intro {
+    color: #475467;
+    max-width: 760px;
+    margin: 0;
+    font-size: 0.98rem;
+    line-height: 1.5;
 }
 .va-result-title {
-    color: #1B2430;
+    color: #0F172A;
+    font-family: Manrope, sans-serif;
     font-size: 1.45rem;
     font-weight: 700;
     letter-spacing: -0.02em;
     margin: 0.4rem 0 0.2rem;
 }
+
+/* Interactive Score Cards (Uiverse hover-lift card) */
 .va-score {
+    position: relative;
+    overflow: hidden;
     text-align: center;
     padding: 20px 16px 16px;
-    border: 2px solid #E5E7EB;
-    border-radius: 10px;
+    border: 1px solid #E6E8EC;
+    border-top: 4px solid #4F46E5;
+    border-radius: 14px;
     background: #FFFFFF;
-    box-shadow:0 2px 12px rgba(16,24,40,.04);
+    box-shadow: 0 2px 12px rgba(16, 24, 40, 0.04);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 0.22s ease,
+                border-color 0.22s ease;
+    animation: va-fade-up 0.32s ease-out;
+}
+.va-score:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 12px 26px -6px rgba(15, 23, 42, 0.12);
 }
 .va-score-label {
     color: #64748B;
-    font-size: 0.82rem;
-    font-weight: 600;
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
 }
 .va-score-value {
-    font-size: 3rem;
-    font-weight: 700;
+    font-family: Manrope, sans-serif;
+    font-size: 2.85rem;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
     line-height: 1.1;
-    margin: 4px 0;
+    margin: 6px 0 8px;
 }
 .va-score-caption {
-    font-size: 0.92rem;
+    display: inline-block;
+    padding: 3px 10px;
+    border-radius: 999px;
+    font-size: 0.78rem;
     font-weight: 700;
+    letter-spacing: 0.02em;
+    background: rgba(15, 23, 42, 0.04);
 }
+
+/* Interactive SWOT cards */
 .va-swot {
-    border-radius: 10px;
-    padding: 16px 16px 10px;
-    min-height: 168px;
+    border-radius: 14px;
+    padding: 18px 18px 12px;
+    min-height: 174px;
+    border: 1px solid rgba(15, 23, 42, 0.06);
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease;
+    margin-bottom: 12px;
+}
+.va-swot:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 22px -6px rgba(15, 23, 42, 0.1);
+}
+.va-swot-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
 }
 .va-swot-title {
+    font-family: Manrope, sans-serif;
     font-weight: 700;
-    font-size: 1rem;
+    font-size: 1.02rem;
+}
+.va-swot-count {
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.65);
 }
 .va-swot ul {
     margin: 8px 0 0 18px;
     padding: 0;
 }
+.va-swot li {
+    margin-bottom: 5px;
+    line-height: 1.45;
+}
+
 .va-footer {
     text-align: center;
     color: #64748B;
     font-size: 0.8rem;
     margin: 0;
 }
+
+/* Bordered containers with Uiverse subtle hover glow */
 div[data-testid="stVerticalBlockBorderWrapper"] {
     background: #FFFFFF;
-    border:1px solid #E6E8EC;
-    border-radius: 10px;
-    box-shadow:0 2px 10px rgba(16,24,40,.025);
+    border: 1px solid #E6E8EC;
+    border-radius: 14px;
+    box-shadow: 0 2px 10px rgba(16, 24, 40, 0.025);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.2s ease,
+                box-shadow 0.2s ease;
 }
-.va-page-intro { color:#667085; max-width:700px; margin-top:0; }
-.va-section-label { color:#667085; font-size:.72rem; font-weight:700; letter-spacing:.09em; text-transform:uppercase; margin:0 0 4px; }
-.va-stat { padding:16px 18px; border:1px solid #E6E8EC; border-radius:10px; background:#fff; }
-.va-stat-label { color:#667085; font-size:.78rem; font-weight:600; }
-.va-stat-value { color:#172033; font:700 1.5rem Manrope,sans-serif; margin-top:4px; }
-.va-table-note { color:#667085; font-size:.84rem; margin:0 0 10px; }
-.va-empty { border:1px dashed #CBD0D8; border-radius:10px; padding:34px; text-align:center; background:#fff; }
-.va-callout { border-left:3px solid #5B55C9; background:#F5F4FF; padding:12px 14px; border-radius:0 8px 8px 0; color:#37336F; }
-div[data-testid="stDataFrame"] { border:1px solid #E6E8EC; border-radius:8px; overflow:hidden; }
-.stButton button { border-radius:8px; font-weight:600; }
-label[data-testid="stWidgetLabel"] p { font-weight:600; color:#344054; }
+div[data-testid="stVerticalBlockBorderWrapper"]:hover {
+    border-color: #CBD5E1;
+    box-shadow: 0 8px 22px -8px rgba(15, 23, 42, 0.09);
+}
+
+.va-section-label {
+    color: #4F46E5;
+    font-size: 0.73rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    margin: 0 0 4px;
+}
+
+/* Interactive Stat Tiles */
+.va-stat {
+    padding: 16px 18px;
+    border: 1px solid #E6E8EC;
+    border-radius: 14px;
+    background: #FFFFFF;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.2s ease,
+                box-shadow 0.2s ease;
+}
+.va-stat:hover {
+    transform: translateY(-2px);
+    border-color: rgba(79, 70, 229, 0.35);
+    box-shadow: 0 10px 22px -8px rgba(79, 70, 229, 0.14);
+}
+.va-stat-label {
+    color: #667085;
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+.va-stat-value {
+    color: #0F172A;
+    font: 800 1.55rem Manrope, sans-serif;
+    font-variant-numeric: tabular-nums;
+    margin-top: 5px;
+}
+.va-table-note {
+    color: #667085;
+    font-size: 0.85rem;
+    margin: 0 0 10px;
+}
+.va-empty {
+    border: 1px dashed #CBD0D8;
+    border-radius: 14px;
+    padding: 36px;
+    text-align: center;
+    background: #FFFFFF;
+    transition: border-color 0.2s ease;
+}
+.va-empty:hover {
+    border-color: #6366F1;
+}
+.va-callout {
+    border-left: 4px solid #4F46E5;
+    background: linear-gradient(90deg, #F5F4FF 0%, #FFFFFF 100%);
+    padding: 13px 16px;
+    border-radius: 0 10px 10px 0;
+    color: #312E81;
+    border-top: 1px solid #E0E7FF;
+    border-right: 1px solid #E0E7FF;
+    border-bottom: 1px solid #E0E7FF;
+}
+
+/* Badges & Pills */
+.va-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 4px 11px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.015em;
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+.va-pill:hover {
+    transform: translateY(-1px);
+}
+
+/* Form Stepper Chips */
+.va-stepper {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin: 6px 0 14px;
+}
+@media (max-width: 768px) {
+    .va-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.va-step-chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid #E2E8F0;
+    background: #FFFFFF;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #475467;
+    transition: all 0.2s ease;
+}
+.va-step-chip.done {
+    border-color: rgba(21, 128, 61, 0.3);
+    background: #F0FDF4;
+    color: #166534;
+}
+.va-step-num {
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 800;
+    background: #EEF2FF;
+    color: #4F46E5;
+    flex-shrink: 0;
+}
+.va-step-chip.done .va-step-num {
+    background: #16A34A;
+    color: #FFFFFF;
+}
+
+/* Section number badge inside form cards */
+.va-sec-tag {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #4F46E5;
+    background: #EEF2FF;
+    padding: 2px 9px;
+    border-radius: 999px;
+    margin-bottom: 4px;
+}
+
+/* Main workspace interactive buttons (Uiverse elevated button) */
+section.main .stButton button,
+section.main .stDownloadButton button {
+    border-radius: 10px;
+    font-weight: 600;
+    min-height: 2.55rem;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 0.2s ease,
+                border-color 0.2s ease,
+                background 0.2s ease;
+}
+section.main button[kind="primary"],
+section.main button[data-testid="stBaseButton-primary"] {
+    background: linear-gradient(135deg, #4F46E5 0%, #6366F1 100%);
+    color: #FFFFFF;
+    border: 1px solid #4F46E5;
+    box-shadow: 0 4px 14px rgba(79, 70, 229, 0.25);
+}
+section.main button[kind="primary"]:hover:not(:disabled),
+section.main button[data-testid="stBaseButton-primary"]:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 22px rgba(79, 70, 229, 0.36);
+}
+section.main button[kind="primary"]:active:not(:disabled),
+section.main button[data-testid="stBaseButton-primary"]:active:not(:disabled) {
+    transform: translateY(0);
+}
+section.main button[kind="secondary"],
+section.main button[data-testid="stBaseButton-secondary"],
+section.main .stDownloadButton button {
+    background: #FFFFFF;
+    color: #1E293B;
+    border: 1px solid #D0D5DD;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+section.main button[kind="secondary"]:hover:not(:disabled),
+section.main button[data-testid="stBaseButton-secondary"]:hover:not(:disabled),
+section.main .stDownloadButton button:hover:not(:disabled) {
+    transform: translateY(-1px);
+    border-color: #4F46E5;
+    color: #4338CA;
+    background: #F5F3FF;
+    box-shadow: 0 6px 16px rgba(79, 70, 229, 0.12);
+}
+
+/* Input focus rings */
+div[data-baseweb="input"] > div,
+div[data-baseweb="textarea"] > div,
+div[data-baseweb="select"] > div {
+    border-radius: 10px !important;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+div[data-baseweb="input"] > div:focus-within,
+div[data-baseweb="textarea"] > div:focus-within,
+div[data-baseweb="select"] > div:focus-within {
+    border-color: #4F46E5 !important;
+    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.13) !important;
+}
+
+/* Progress bar styling */
+div[data-testid="stProgress"] > div > div > div {
+    background: linear-gradient(90deg, #4F46E5 0%, #6366F1 100%);
+    border-radius: 999px;
+}
+
+/* Dataframe & Expander polish */
+div[data-testid="stDataFrame"] {
+    border: 1px solid #E6E8EC;
+    border-radius: 12px;
+    overflow: hidden;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+}
+details[data-testid="stExpander"] {
+    border-radius: 12px;
+    border: 1px solid #E6E8EC;
+    background: #FFFFFF;
+}
+label[data-testid="stWidgetLabel"] p {
+    font-weight: 600;
+    color: #344054;
+}
+
+/* Opening Landing Page (Uiverse-inspired showcase) */
+.va-landing-hero {
+    position: relative;
+    overflow: hidden;
+    padding: 44px 44px 36px;
+    border-radius: 20px;
+    background: radial-gradient(circle at top right, rgba(99, 102, 241, 0.14) 0%, rgba(255, 255, 255, 0) 52%),
+                linear-gradient(135deg, #FFFFFF 0%, #F4F5FF 65%, #EEF2FF 100%);
+    border: 1px solid #DCE0F3;
+    box-shadow: 0 18px 40px -18px rgba(79, 70, 229, 0.22), 0 4px 16px rgba(15, 23, 42, 0.04);
+    margin-bottom: 22px;
+    animation: va-fade-up 0.35s ease-out;
+}
+.va-landing-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(79, 70, 229, 0.1);
+    border: 1px solid rgba(79, 70, 229, 0.25);
+    color: #4338CA;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin-bottom: 16px;
+}
+.va-landing-title {
+    font-family: Manrope, sans-serif;
+    font-size: 3.1rem;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 1.08;
+    color: #0F172A;
+    margin: 0 0 12px;
+}
+.va-landing-title span {
+    background: linear-gradient(135deg, #4F46E5 0%, #7C3AED 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+.va-landing-subtitle {
+    color: #475467;
+    font-size: 1.08rem;
+    line-height: 1.6;
+    max-width: 960px;
+    margin: 0 0 24px;
+}
+.va-landing-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-top: 8px;
+}
+@media (max-width: 820px) {
+    .va-landing-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .va-landing-title { font-size: 2.3rem; }
+}
+.va-landing-metric {
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(79, 70, 229, 0.14);
+    transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+.va-landing-metric:hover {
+    transform: translateY(-2px);
+    border-color: rgba(79, 70, 229, 0.4);
+    box-shadow: 0 8px 18px -6px rgba(79, 70, 229, 0.18);
+}
+.va-landing-metric-num {
+    font-family: Manrope, sans-serif;
+    font-size: 1.3rem;
+    font-weight: 800;
+    color: #4F46E5;
+    line-height: 1.2;
+}
+.va-landing-metric-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #475467;
+    margin-top: 2px;
+}
+.va-feature-card {
+    padding: 18px 18px 14px;
+    border-radius: 14px;
+    background: #FFFFFF;
+    border: 1px solid #E6E8EC;
+    border-top: 3px solid #4F46E5;
+    min-height: 158px;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 0.22s ease,
+                box-shadow 0.22s ease;
+    margin-bottom: 8px;
+}
+.va-feature-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(79, 70, 229, 0.45);
+    box-shadow: 0 14px 28px -10px rgba(79, 70, 229, 0.18);
+}
+.va-feature-step {
+    display: inline-block;
+    font-size: 0.7rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #4F46E5;
+    background: #EEF2FF;
+    padding: 3px 9px;
+    border-radius: 999px;
+    margin-bottom: 10px;
+}
+.va-feature-title {
+    font-family: Manrope, sans-serif;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #0F172A;
+    margin: 0 0 6px;
+}
+.va-feature-desc {
+    font-size: 0.88rem;
+    color: #475467;
+    line-height: 1.5;
+    margin: 0;
+}
+
+/* Scoped Uiverse.io loader (calm-earwig-94) */
+.va-loader-box {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 18px;
+    margin: 8px 0 12px;
+    border-radius: 12px;
+    background: #FFFFFF;
+    border: 1px solid #DCE0F3;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05);
+}
+.va-uiverse-spinner-wrap {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.va-uiverse-spinner {
+    position: absolute;
+    width: 9px;
+    height: 9px;
+}
+.va-uiverse-spinner div {
+    position: absolute;
+    width: 50%;
+    height: 150%;
+    background: #000000;
+    transform: rotate(calc(var(--rotation) * 1deg)) translate(0, calc(var(--translation) * 1%));
+    animation: va-uiverse-spinner-fzua35 1s calc(var(--delay) * 1s) infinite ease;
+}
+.va-uiverse-spinner div:nth-child(1) { --delay: 0.1; --rotation: 36; --translation: 150; }
+.va-uiverse-spinner div:nth-child(2) { --delay: 0.2; --rotation: 72; --translation: 150; }
+.va-uiverse-spinner div:nth-child(3) { --delay: 0.3; --rotation: 108; --translation: 150; }
+.va-uiverse-spinner div:nth-child(4) { --delay: 0.4; --rotation: 144; --translation: 150; }
+.va-uiverse-spinner div:nth-child(5) { --delay: 0.5; --rotation: 180; --translation: 150; }
+.va-uiverse-spinner div:nth-child(6) { --delay: 0.6; --rotation: 216; --translation: 150; }
+.va-uiverse-spinner div:nth-child(7) { --delay: 0.7; --rotation: 252; --translation: 150; }
+.va-uiverse-spinner div:nth-child(8) { --delay: 0.8; --rotation: 288; --translation: 150; }
+.va-uiverse-spinner div:nth-child(9) { --delay: 0.9; --rotation: 324; --translation: 150; }
+.va-uiverse-spinner div:nth-child(10) { --delay: 1; --rotation: 360; --translation: 150; }
+@keyframes va-uiverse-spinner-fzua35 {
+    0%, 10%, 20%, 30%, 50%, 60%, 70%, 80%, 90%, 100% {
+        transform: rotate(calc(var(--rotation) * 1deg)) translate(0, calc(var(--translation) * 1%));
+    }
+    50% {
+        transform: rotate(calc(var(--rotation) * 1deg)) translate(0, calc(var(--translation) * 1.5%));
+    }
+}
+.va-loader-text {
+    font-size: 0.94rem;
+    font-weight: 600;
+    color: #172033;
+}
 </style>
 """
 
@@ -174,21 +754,65 @@ def inject_styles():
     st.markdown(STYLES, unsafe_allow_html=True)
 
 
-def page_header(title: str, description: str):
-    st.markdown(
-        f"<p class='va-kicker'>VentureAnalyzer</p>"
-        f"<h1 class='va-title'>{html.escape(title)}</h1>",
+def navigate_to(target_page: str):
+    """Switch pages while recording the previous page in session history."""
+    history = st.session_state.setdefault("page_history", [])
+    current = st.session_state.get("page")
+    if current and current != target_page:
+        history.append(current)
+        if len(history) > 30:
+            del history[:-30]
+    st.session_state["page"] = target_page
+    st.rerun()
+
+
+def navigate_back():
+    """Return to the most recently visited page, falling back to Home."""
+    history = st.session_state.get("page_history") or []
+    st.session_state["page"] = history.pop() if history else "Home"
+    st.rerun()
+
+
+_UIVERSE_SPINNER_BARS = "<div></div>" * 10
+
+
+@contextmanager
+def va_loader(message: str = "Loading..."):
+    """Display the Uiverse.io 10-bar spinner while a blocking operation runs."""
+    slot = st.empty()
+    slot.markdown(
+        "<div class='va-loader-box' role='status' aria-live='polite'>"
+        "<div class='va-uiverse-spinner-wrap'>"
+        f"<div class='va-uiverse-spinner'>{_UIVERSE_SPINNER_BARS}</div>"
+        "</div>"
+        f"<div class='va-loader-text'>{html.escape(message)}</div>"
+        "</div>",
         unsafe_allow_html=True,
     )
-    st.markdown(f"<p class='va-page-intro'>{html.escape(description)}</p>", unsafe_allow_html=True)
+    try:
+        yield
+    finally:
+        slot.empty()
+
+
+def page_header(title: str, description: str):
+    st.markdown(
+        f"<div class='va-hero'>"
+        f"<p class='va-kicker'>VentureAnalyzer</p>"
+        f"<h1 class='va-title'>{html.escape(title)}</h1>"
+        f"<p class='va-page-intro'>{html.escape(description)}</p>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
 
 def score_card(label: str, value: str, caption: str, color: str):
+    safe_color = html.escape(color)
     st.markdown(
-        f"<div class='va-score' style='border-color:{html.escape(color)}'>"
+        f"<div class='va-score' style='border-top-color:{safe_color}'>"
         f"<div class='va-score-label'>{html.escape(label)}</div>"
-        f"<div class='va-score-value' style='color:{html.escape(color)}'>{html.escape(value)}</div>"
-        f"<div class='va-score-caption' style='color:{html.escape(color)}'>{html.escape(caption)}</div>"
+        f"<div class='va-score-value' style='color:{safe_color}'>{html.escape(value)}</div>"
+        f"<div class='va-score-caption' style='color:{safe_color};border:1px solid {safe_color}22'>{html.escape(caption)}</div>"
         f"</div>",
         unsafe_allow_html=True,
     )
@@ -227,9 +851,11 @@ def call_api_bytes(path, method="GET", data=None, timeout=15):
 
 
 def _badge(label: str, color: str) -> str:
+    safe_color = html.escape(color)
     return (
-        f'<span style="background-color:{color};color:white;border-radius:999px;'
-        f'padding:4px 10px;font-size:0.75rem;font-weight:600;letter-spacing:0.01em">'
+        f'<span class="va-pill" style="background-color:{safe_color}16;color:{safe_color};'
+        f'border:1px solid {safe_color}40">'
+        f'<span style="width:6px;height:6px;border-radius:999px;background:{safe_color};display:inline-block"></span>'
         f"{html.escape(label)}</span>"
     )
 

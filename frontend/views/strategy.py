@@ -4,10 +4,32 @@ from urllib.error import HTTPError, URLError
 
 import streamlit as st
 
-from frontend.utils import call_api, page_header
+from frontend.utils import call_api, page_header, va_loader
 
 
 PRIORITY_COLORS = {"High": "#DC2626", "Medium": "#D97706", "Low": "#15803D"}
+
+
+AGENT_HINTS = {
+    "finance": "Runway coverage, burn rate, break-even timing, and funding-gap math.",
+    "research": "Market conditions, competitor dynamics, regulations, and grounded evidence.",
+    "what_if": "Simulate changes like adding engineers, extending runway, or shifting launch timelines.",
+}
+
+AGENT_EXAMPLES = {
+    "finance": [
+        "Will our runway cover the target launch?",
+        "What is our estimated funding gap before break-even?",
+    ],
+    "research": [
+        "What regulations or compliance hurdles affect this market?",
+        "Who are the strongest incumbents and how saturated is this space?",
+    ],
+    "what_if": [
+        "What if we add two engineers?",
+        "What if we extend our runway by 6 months?",
+    ],
+}
 
 
 def _detail(error: HTTPError) -> str:
@@ -21,13 +43,22 @@ def _detail(error: HTTPError) -> str:
 
 def _priority(value):
     color = PRIORITY_COLORS.get(value, "#667085")
-    return f"<span style='color:{color};font-weight:700'>{html.escape(str(value or 'Unspecified'))}</span>"
+    safe_color = html.escape(color)
+    return (
+        f"<span class='va-pill' style='background:{safe_color}16;color:{safe_color};"
+        f"border:1px solid {safe_color}40;padding:2px 9px;font-size:0.72rem'>"
+        f"{html.escape(str(value or 'Unspecified'))}</span>"
+    )
 
 
 def _recommendation_card(item):
     with st.container(border=True):
         st.markdown(f"### {html.escape(str(item.get('title') or 'Recommendation'))}")
-        st.caption(f"{html.escape(str(item.get('category') or 'Uncategorized'))} · Priority {_priority(item.get('priority'))}")
+        st.markdown(
+            f"<span style='color:#667085;font-size:0.84rem;font-weight:600'>"
+            f"{html.escape(str(item.get('category') or 'Uncategorized'))}</span> &nbsp; {_priority(item.get('priority'))}",
+            unsafe_allow_html=True,
+        )
         if item.get("problem"):
             st.markdown(f"**Problem**  \n{item['problem']}")
         if item.get("action"):
@@ -39,7 +70,12 @@ def _recommendation_card(item):
 def _mitigation_card(item):
     with st.container(border=True):
         st.markdown(f"### {html.escape(str(item.get('risk') or 'Risk'))}")
-        st.caption(f"{html.escape(str(item.get('category') or 'Uncategorized'))} · Priority {_priority(item.get('priority'))} · {html.escape(str(item.get('priority_source') or ''))}")
+        source_text = f" · {html.escape(str(item.get('priority_source')))}" if item.get("priority_source") else ""
+        st.markdown(
+            f"<span style='color:#667085;font-size:0.84rem;font-weight:600'>"
+            f"{html.escape(str(item.get('category') or 'Uncategorized'))}{source_text}</span> &nbsp; {_priority(item.get('priority'))}",
+            unsafe_allow_html=True,
+        )
         if item.get("strategy"):
             st.markdown(f"**Strategy**  \n{item['strategy']}")
         if item.get("action_steps"):
@@ -227,13 +263,14 @@ def page_strategy():
     if generate or load_latest:
         method = "POST" if generate else "GET"
         try:
-            with st.spinner("Generating recommendations and mitigations..." if generate else "Loading saved strategy..."):
+            with va_loader("Generating recommendations and mitigations..." if generate else "Loading saved strategy..."):
                 payload = call_api(
                     f"/milestone3/projects/{int(project_id)}/recommendations-mitigations",
                     method,
                     timeout=120 if generate else 15,
                 )
-            _render_result(payload)
+            st.session_state["strategy_last_payload"] = payload
+            st.session_state["strategy_last_project_id"] = int(project_id)
         except HTTPError as error:
             if error.code == 400:
                 st.warning(_detail(error))
@@ -250,6 +287,9 @@ def page_strategy():
         except json.JSONDecodeError:
             st.error("The backend returned an invalid JSON response.")
 
+    if st.session_state.get("strategy_last_project_id") == int(project_id) and st.session_state.get("strategy_last_payload"):
+        _render_result(st.session_state["strategy_last_payload"])
+
     st.divider()
     st.subheader("Project Roadmap")
     st.caption("Generate a practical roadmap from the project and latest available Assessment V2 context, or load the saved version.")
@@ -258,31 +298,14 @@ def page_strategy():
     load_roadmap = roadmap_load.button("Load saved roadmap", use_container_width=True)
     if create_roadmap or load_roadmap:
         try:
-            with st.spinner("Generating roadmap..." if create_roadmap else "Loading roadmap..."):
+            with va_loader("Generating roadmap..." if create_roadmap else "Loading roadmap..."):
                 roadmap_payload = call_api(
                     f"/projects/{int(project_id)}/roadmap",
                     "POST" if create_roadmap else "GET",
                     timeout=120 if create_roadmap else 15,
                 )
-            roadmap = roadmap_payload.get("roadmap") or {}
-            if roadmap.get("summary"):
-                st.write(roadmap["summary"])
-            for index, phase in enumerate(roadmap.get("phases") or [], 1):
-                with st.container(border=True):
-                    st.markdown(f"**{index}. {phase.get('title', 'Roadmap step')}**")
-                    if phase.get("goal"):
-                        st.write(phase["goal"])
-                    for action in phase.get("action_steps") or []:
-                        st.markdown(f"- {action}")
-                    if phase.get("deliverable"):
-                        st.caption(f"Deliverable: {phase['deliverable']}")
-                    if phase.get("completion_check"):
-                        st.caption(f"Completion check: {phase['completion_check']}")
-            for label, values in (("Assumptions", roadmap.get("assumptions")), ("Information needed", roadmap.get("missing_information"))):
-                if values:
-                    with st.expander(label):
-                        for value in values:
-                            st.markdown(f"- {value}")
+            st.session_state["roadmap_last_payload"] = roadmap_payload
+            st.session_state["roadmap_last_project_id"] = int(project_id)
         except HTTPError as error:
             if error.code == 404:
                 st.info("No saved roadmap exists for this project yet. Generate one first.")
@@ -295,28 +318,63 @@ def page_strategy():
         except json.JSONDecodeError:
             st.error("The backend returned an invalid roadmap response.")
 
+    if st.session_state.get("roadmap_last_project_id") == int(project_id) and st.session_state.get("roadmap_last_payload"):
+        roadmap_payload = st.session_state["roadmap_last_payload"]
+        roadmap = roadmap_payload.get("roadmap") or {}
+        if roadmap.get("summary"):
+            st.write(roadmap["summary"])
+        for index, phase in enumerate(roadmap.get("phases") or [], 1):
+            with st.container(border=True):
+                st.markdown(f"**{index}. {phase.get('title', 'Roadmap step')}**")
+                if phase.get("goal"):
+                    st.write(phase["goal"])
+                for action in phase.get("action_steps") or []:
+                    st.markdown(f"- {action}")
+                if phase.get("deliverable"):
+                    st.caption(f"Deliverable: {phase['deliverable']}")
+                if phase.get("completion_check"):
+                    st.caption(f"Completion check: {phase['completion_check']}")
+        for label, values in (("Assumptions", roadmap.get("assumptions")), ("Information needed", roadmap.get("missing_information"))):
+            if values:
+                with st.expander(label):
+                    for value in values:
+                        st.markdown(f"- {value}")
+
+    st.divider()
     st.subheader("LangGraph Agent Workspace")
     st.caption("Choose the specialist for each question. The backend dispatches the selected agent directly.")
     agent_labels = {"Finance": "finance", "Research": "research", "What-If": "what_if"}
     agent_label = st.selectbox("Agent", list(agent_labels), key="agent_selection")
     selected_agent = agent_labels[agent_label]
+    st.caption(f"Focus: {AGENT_HINTS[selected_agent]}")
+    examples = AGENT_EXAMPLES.get(selected_agent, [])
+    if examples:
+        ex_cols = st.columns(len(examples))
+        for idx, (col, prompt_text) in enumerate(zip(ex_cols, examples)):
+            if col.button(f"Try: {prompt_text}", key=f"agent_example_{selected_agent}_{idx}", use_container_width=True):
+                st.session_state["agent_question"] = prompt_text
+                st.rerun()
     question = st.text_area(
         "Question",
         placeholder="Examples: Will our runway cover the target launch? · What if we add two engineers? · What regulations affect this market?",
         max_chars=4000,
         key="agent_question",
     )
-    valid_question = 1 <= len(question.strip()) <= 4000
+    trimmed_len = len(question.strip())
+    st.caption(f"{trimmed_len}/4000 characters" + (" · Ready to ask" if 1 <= trimmed_len <= 4000 else " · Enter a question to enable"))
+    valid_question = 1 <= trimmed_len <= 4000
     if st.button("Ask agent", type="primary", disabled=not valid_question):
         try:
-            with st.spinner("Running the agent workflow..."):
+            with va_loader("Running the agent workflow..."):
                 response = call_api(
                     f"/milestone3/projects/{int(project_id)}/agent-question",
                     "POST",
                     {"agent": selected_agent, "question": question.strip()},
                     timeout=120,
                 )
-            _render_agent_response(response, selected_agent)
+            st.session_state["agent_last_response"] = response
+            st.session_state["agent_last_selected"] = selected_agent
+            st.session_state["agent_last_project_id"] = int(project_id)
         except HTTPError as error:
             if error.code == 409:
                 st.warning(f"Agent context is not ready: {_agent_error(error)}")
@@ -330,3 +388,12 @@ def page_strategy():
             st.error("Could not reach the backend.")
         except json.JSONDecodeError:
             st.error("The backend returned an invalid agent response.")
+
+    if (
+        st.session_state.get("agent_last_project_id") == int(project_id)
+        and st.session_state.get("agent_last_response")
+    ):
+        _render_agent_response(
+            st.session_state["agent_last_response"],
+            st.session_state.get("agent_last_selected", selected_agent),
+        )

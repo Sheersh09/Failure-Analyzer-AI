@@ -5,7 +5,7 @@ from urllib.error import HTTPError, URLError
 
 import streamlit as st
 
-from frontend.utils import call_api, call_api_bytes, page_header, score_card
+from frontend.utils import call_api, call_api_bytes, navigate_to, page_header, score_card, va_loader
 
 
 LEVEL_COLORS = {
@@ -40,9 +40,11 @@ def _detail(error: HTTPError) -> str:
 
 
 def _badge(label, color):
+    safe_color = html.escape(str(color))
     return (
-        f"<span style='background:{color};color:white;border-radius:999px;"
-        f"padding:4px 10px;font-size:.75rem;font-weight:600'>"
+        f"<span class='va-pill' style='background:{safe_color}16;color:{safe_color};"
+        f"border:1px solid {safe_color}40'>"
+        f"<span style='width:6px;height:6px;border-radius:999px;background:{safe_color};display:inline-block'></span>"
         f"{html.escape(str(label or 'Unknown').replace('_', ' ').title())}</span>"
     )
 
@@ -73,9 +75,13 @@ def _items(values):
 
 
 def _swot_card(title, values, bg, fg):
+    count = len(values) if isinstance(values, list) else 0
     st.markdown(
-        f"<div class='va-swot' style='background:{bg};color:{fg}'>"
+        f"<div class='va-swot' style='background:{bg};color:{fg};border-top:3px solid {fg}'>"
+        f"<div class='va-swot-header'>"
         f"<div class='va-swot-title'>{html.escape(title)}</div>"
+        f"<span class='va-swot-count' style='color:{fg}'>{count} item{'s' if count != 1 else ''}</span>"
+        f"</div>"
         f"<ul>{_items(values)}</ul></div>",
         unsafe_allow_html=True,
     )
@@ -141,6 +147,8 @@ def show_assessment(response: dict):
                     st.caption(f"Basis: {item['basis']}")
             if item.get("explanation"):
                 st.write(item["explanation"])
+            if isinstance(item.get("score"), (int, float)):
+                st.progress(max(0.0, min(1.0, float(item["score"]) / 100)))
             if item.get("key_factors"):
                 st.markdown("**Key factors**")
                 for factor in item["key_factors"]:
@@ -164,6 +172,8 @@ def show_assessment(response: dict):
                 st.markdown(f"<div class='va-score-value' style='font-size:1.6rem'>{_score(item.get('score'))}</div>", unsafe_allow_html=True)
             with metric_cols[1]:
                 st.markdown(_badge(item.get("status"), STATUS_COLORS.get(item.get("status"), "#6B7280")), unsafe_allow_html=True)
+                if isinstance(item.get("score"), (int, float)):
+                    st.progress(max(0.0, min(1.0, float(item["score"]) / 100)))
                 if item.get("explanation"):
                     st.write(item["explanation"])
                 if item.get("missing_information"):
@@ -221,36 +231,73 @@ def page_risk():
     generate_col, load_col = st.columns(2)
     generate = generate_col.button("Generate Assessment V2", type="primary", use_container_width=True)
     load_latest = load_col.button("Load latest V2", use_container_width=True)
-    if not (generate or load_latest):
+
+    response = None
+    if generate or load_latest:
+        method = "POST" if generate else "GET"
+        try:
+            started = time.perf_counter()
+            with va_loader("Generating Assessment V2 — this may take a few minutes..." if generate else "Loading Assessment V2..."):
+                response = call_api(f"/v2/projects/{int(project_id)}/assessment", method, timeout=120 if generate else 15)
+            elapsed = time.perf_counter() - started
+            st.session_state["risk_last_response"] = response
+            st.session_state["risk_last_project_id"] = int(project_id)
+            st.session_state["risk_last_elapsed"] = elapsed if generate else None
+        except HTTPError as error:
+            if error.code == 404:
+                st.warning("No V2 assessment is saved for this project yet. Generate one first.")
+            elif error.code == 409:
+                st.warning(f"This project is not ready for Assessment V2: {_detail(error)}")
+            elif error.code in (502, 504):
+                st.error(f"Assessment V2 could not be generated: {_detail(error)}")
+            else:
+                st.error(f"Backend error {error.code}: {_detail(error)}")
+            return
+        except TimeoutError:
+            st.error("The request timed out. The project remains saved; try loading the latest assessment later.")
+            return
+        except URLError:
+            st.error("Could not reach the backend.")
+            return
+        except json.JSONDecodeError:
+            st.error("The backend returned an invalid JSON response.")
+            return
+    elif st.session_state.get("risk_last_project_id") == int(project_id):
+        response = st.session_state.get("risk_last_response")
+
+    if not response:
         return
 
-    method = "POST" if generate else "GET"
-    try:
-        started = time.perf_counter()
-        with st.spinner("Generating Assessment V2 — this may take a few minutes..." if generate else "Loading Assessment V2..."):
-            response = call_api(f"/v2/projects/{int(project_id)}/assessment", method, timeout=120 if generate else 15)
-        elapsed = time.perf_counter() - started
-        if generate:
-            label = "within" if elapsed <= 5 else "above"
-            st.caption(f"Assessment report generation time: {elapsed:.2f}s ({label} the 5s target; measured client-side, not a guarantee).")
-        show_assessment(response)
+    elapsed = st.session_state.get("risk_last_elapsed")
+    if elapsed is not None:
+        label = "within" if elapsed <= 5 else "above"
+        st.caption(f"Assessment report generation time: {elapsed:.2f}s ({label} the 5s target; measured client-side, not a guarantee).")
+    show_assessment(response)
+
+    st.divider()
+    action_cols = st.columns(3)
+    with action_cols[0]:
         st.download_button(
             "Download Assessment V2 JSON",
             data=json.dumps(response, indent=2, default=str),
             file_name=f"ventureanalyzer-assessment-v2-{int(project_id)}.json",
             mime="application/json",
+            use_container_width=True,
         )
+    with action_cols[1]:
         try:
-            report_pdf = call_api_bytes(
-                f"/projects/{int(project_id)}/assessment-report",
-                "GET",
-                timeout=30,
-            )
+            with va_loader("Preparing consolidated PDF report..."):
+                report_pdf = call_api_bytes(
+                    f"/projects/{int(project_id)}/assessment-report",
+                    "GET",
+                    timeout=30,
+                )
             st.download_button(
                 "Download consolidated assessment PDF",
                 data=report_pdf,
                 file_name=f"ventureanalyzer-assessment-{int(project_id)}.pdf",
                 mime="application/pdf",
+                use_container_width=True,
             )
         except HTTPError as error:
             if error.code == 404:
@@ -259,22 +306,7 @@ def page_risk():
                 st.warning(f"The consolidated report is unavailable (backend error {error.code}).")
         except (URLError, TimeoutError):
             st.warning("Could not reach the report service. The assessment is still available above.")
-        if st.button("Open Recommendations & Mitigations"):
-            st.session_state["page"] = "Recommendations"
+    with action_cols[2]:
+        if st.button("Open Recommendations & Mitigations", use_container_width=True):
             st.session_state["current_project_id"] = int(project_id)
-            st.rerun()
-    except HTTPError as error:
-        if error.code == 404:
-            st.warning("No V2 assessment is saved for this project yet. Generate one first.")
-        elif error.code == 409:
-            st.warning(f"This project is not ready for Assessment V2: {_detail(error)}")
-        elif error.code in (502, 504):
-            st.error(f"Assessment V2 could not be generated: {_detail(error)}")
-        else:
-            st.error(f"Backend error {error.code}: {_detail(error)}")
-    except TimeoutError:
-        st.error("The request timed out. The project remains saved; try loading the latest assessment later.")
-    except URLError:
-        st.error("Could not reach the backend.")
-    except json.JSONDecodeError:
-        st.error("The backend returned an invalid JSON response.")
+            navigate_to("Recommendations")
