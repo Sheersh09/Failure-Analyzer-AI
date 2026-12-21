@@ -161,7 +161,60 @@ def build_assessment_report(
     for label, value in (("Market summary", market.get("summary")), ("Target market", market.get("target_market_description"))):
         story.append(Paragraph(f"<b>{_text(label)}:</b> {_text(value)}", styles["BodyText"]))
     size = market.get("market_size") or {}
-    story.append(Paragraph("<b>Market size:</b> " + "; ".join(f"{name.upper()}: {_text(size.get(name) if size.get(name) is not None else 'Not assessed')}" for name in ("tam", "sam", "som", "cagr_pct")), styles["BodyText"]))
+    story.append(Paragraph("Market Size Analysis", styles["Subsection"]))
+    market_labels = {
+        "tam": "Total Addressable Market (TAM)",
+        "sam": "Serviceable Available Market (SAM)",
+        "som": "Serviceable Obtainable Market (SOM)",
+    }
+
+    def format_amount(value, currency):
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            return "Not assessed"
+        prefix = f"{currency} " if currency else ""
+        if currency == "INR" and abs(value) >= 10000000:
+            return f"INR {value / 10000000:,.2f} Crore"
+        if currency == "INR" and abs(value) >= 100000:
+            return f"INR {value / 100000:,.2f} Lakh"
+        return f"{prefix}{value:,.2f}"
+
+    market_limitations = []
+    for key, label in market_labels.items():
+        item = size.get(key)
+        story.append(Paragraph(escape(label), styles["Subsection"]))
+        if isinstance(item, dict):
+            currency = item.get("currency")
+            details = [
+                ("Estimated market value", format_amount(item.get("value"), currency)),
+                ("Geography", item.get("geography")),
+                ("Period", item.get("period")),
+                ("Calculation method", item.get("methodology")),
+                ("Evidence status", item.get("evidence_status")),
+                ("Confidence level", item.get("confidence_level")),
+                ("Source references", item.get("source_ids")),
+            ]
+            if item.get("value_low") is not None or item.get("value_high") is not None:
+                details.append(("Estimated range", f"{format_amount(item.get('value_low'), currency)} to {format_amount(item.get('value_high'), currency)}"))
+            for field, content in details:
+                if content is not None and content != "" and content != []:
+                    story.append(Paragraph(f"<b>{_text(field)}:</b> {_text(content)}", styles["BodyText"]))
+            limitations = item.get("limitations") or []
+            if isinstance(limitations, str):
+                limitations = [limitations]
+            for limitation in limitations:
+                if limitation not in market_limitations:
+                    market_limitations.append(limitation)
+        else:
+            story.append(_paragraph(item if item is not None else "Not assessed", styles["BodyText"]))
+        story.append(Spacer(1, 5))
+
+    cagr = size.get("cagr_pct")
+    cagr_text = f"{cagr:g}%" if isinstance(cagr, (int, float)) else "Not assessed"
+    story.append(Paragraph(f"<b>Compound Annual Growth Rate (CAGR):</b> {_text(cagr_text)}", styles["BodyText"]))
+    if market_limitations:
+        story.append(Paragraph("Market Size Assumptions and Limitations", styles["Subsection"]))
+        story.extend(_bullet_list(market_limitations, styles))
+
     trends = market.get("growth_trends") or {}
     story.append(Paragraph(f"<b>Growth trend:</b> {_text(trends.get('trend_direction', 'unknown'))} - {_text(trends.get('summary') or 'No trend summary recorded.')}", styles["BodyText"]))
     for label, key in (("Market opportunities", "opportunities"), ("Market challenges", "challenges")):
