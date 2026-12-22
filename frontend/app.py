@@ -2,7 +2,7 @@ import html
 
 import streamlit as st
 
-from frontend.utils import call_api, inject_styles, navigate_back, navigate_to
+from frontend.utils import inject_styles, navigate_back, navigate_to
 from frontend.views.home import page_home
 from frontend.views.projects import page_projects
 from frontend.views.risk import page_risk
@@ -31,19 +31,7 @@ NAV_ITEMS = (
 )
 
 
-def _sidebar_health():
-    online = False
-    try:
-        online = call_api("/health", timeout=3).get("status") == "ok"
-    except Exception:
-        online = False
-    color = "#22C55E" if online else "#F87171"
-    dot_class = "va-status-dot va-status-dot-live" if online else "va-status-dot va-status-dot-down"
-    label = "API online" if online else "API offline"
-    st.markdown(
-        f"<div class='va-status'><span class='{dot_class}' style='background:{color}'></span>{label}</div>",
-        unsafe_allow_html=True,
-    )
+def _sidebar_project_context():
     current_id = st.session_state.get("current_project_id")
     current_name = st.session_state.get("current_project_name")
     if current_id:
@@ -74,12 +62,6 @@ if page == "Home":
     page_home()
 else:
     with st.sidebar:
-        st.markdown(
-            "<div class='va-brand-lockup'><span class='va-mark'>VA</span><span><div class='va-brand'>VentureAnalyzer</div>"
-            "<div class='va-brand-sub'>Startup intelligence workspace</div></span></div>"
-            "<div class='va-nav-label'>Workspace</div>",
-            unsafe_allow_html=True,
-        )
         for name in NAV_ITEMS:
             active = page == name
             if st.button(
@@ -91,7 +73,7 @@ else:
                 if not active:
                     navigate_to(name)
         st.divider()
-        _sidebar_health()
+        _sidebar_project_context()
 
     if page == "Submit Project":
         page_submit()

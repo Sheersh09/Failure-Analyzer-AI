@@ -105,56 +105,6 @@ section[data-testid="stSidebar"] button[data-testid="stBaseButton-primary"]:hove
     max-width: 1180px;
 }
 
-.va-brand-lockup {
-    display: flex;
-    gap: 11px;
-    align-items: center;
-    margin-bottom: 18px;
-}
-.va-mark {
-    display: grid;
-    place-items: center;
-    width: 36px;
-    height: 36px;
-    border-radius: 10px;
-    background: linear-gradient(135deg, #6366F1 0%, #4F46E5 100%);
-    color: #fff;
-    font: 800 12px Manrope, sans-serif;
-    letter-spacing: -0.06em;
-    box-shadow: 0 4px 14px rgba(99, 102, 241, 0.4);
-}
-.va-brand {
-    color: #FFFFFF;
-    font-size: 1.25rem;
-    font-weight: 700;
-    letter-spacing: -0.02em;
-    line-height: 1.2;
-}
-.va-brand-sub {
-    color: #94A3B8;
-    font-size: 0.82rem;
-    margin: 3px 0 0;
-}
-.va-nav-label {
-    color: #8B97B3;
-    font-size: 0.72rem;
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    margin-bottom: 8px;
-}
-.va-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 9px;
-    padding: 7px 12px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    color: #E2E8F0;
-    font-size: 0.83rem;
-    font-weight: 600;
-}
 .va-status-dot {
     width: 8px;
     height: 8px;
