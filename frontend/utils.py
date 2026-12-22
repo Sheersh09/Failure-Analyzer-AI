@@ -420,6 +420,16 @@ div[data-testid="stVerticalBlockBorderWrapper"]:hover {
     transform: translateY(-1px);
 }
 
+.va-output-kicker {
+    color: #667085;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.4;
+    text-transform: uppercase;
+    margin-bottom: 2px;
+}
+
 /* Form Stepper Chips */
 .va-stepper {
     display: grid;

@@ -88,6 +88,22 @@ def _mitigation_card(item):
             st.markdown(f"**Success metric**  \n{item['success_metric']}")
 
 
+def _action_card(track, title, action, priority, outcome, success_metric=None):
+    """Render one readable action without forcing long text into a table."""
+    with st.container(border=True):
+        st.markdown(
+            f"<div class='va-output-kicker'>{html.escape(str(track))} · {_priority(priority)}</div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(f"### {html.escape(str(title or 'Action'))}")
+        if action:
+            st.markdown(f"**Action**  \n{action}")
+        if outcome:
+            st.markdown(f"**Expected outcome**  \n{outcome}")
+        if success_metric:
+            st.markdown(f"**Success metric**  \n{success_metric}")
+
+
 def _render_result(payload):
     recommendations = payload.get("recommendations") or {}
     mitigations = payload.get("mitigations") or {}
@@ -116,24 +132,29 @@ def _render_result(payload):
             st.markdown(f"**{index}.** {step}")
         st.caption("The backend currently supplies roadmap steps as text; no separate timeline or milestone fields are exposed.")
 
-    roadmap_rows = []
+    st.subheader("Action Plan")
+    action_count = 0
     for item in items:
-        roadmap_rows.append({
-            "Track": "Recommendation",
-            "Action": item.get("action"),
-            "Priority": item.get("priority"),
-            "Success metric / outcome": item.get("expected_outcome"),
-        })
+        action_count += 1
+        _action_card(
+            "Recommendation",
+            item.get("title"),
+            item.get("action"),
+            item.get("priority"),
+            item.get("expected_outcome"),
+        )
     for item in mitigation_items:
-        roadmap_rows.append({
-            "Track": "Mitigation",
-            "Action": " ".join(item.get("action_steps") or []),
-            "Priority": item.get("priority"),
-            "Success metric / outcome": item.get("success_metric") or item.get("expected_outcome"),
-        })
-    if roadmap_rows:
-        st.subheader("Action Roadmap")
-        st.dataframe(roadmap_rows, use_container_width=True, hide_index=True)
+        action_count += 1
+        _action_card(
+            "Mitigation",
+            item.get("risk"),
+            " ".join(item.get("action_steps") or []),
+            item.get("priority"),
+            item.get("expected_outcome"),
+            item.get("success_metric"),
+        )
+    if not action_count:
+        st.info("No recommendation or mitigation actions were returned.")
 
     st.subheader("Risk Mitigations")
     if mitigation_items:
