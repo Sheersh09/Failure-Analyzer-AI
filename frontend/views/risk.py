@@ -1,11 +1,22 @@
 import html
 import json
 import time
+from collections import Counter
 from urllib.error import HTTPError, URLError
 
 import streamlit as st
 
-from frontend.utils import call_api, call_api_bytes, navigate_to, page_header, score_card, va_loader
+from frontend.utils import (
+    call_api,
+    call_api_bytes,
+    donut_breakdown_chart,
+    donut_gauge_chart,
+    evidence_badge,
+    horizontal_score_bars,
+    navigate_to,
+    page_header,
+    va_loader,
+)
 
 
 LEVEL_COLORS = {
@@ -21,7 +32,12 @@ STATUS_COLORS = {
     "insufficient_information": "#6B7280",
     "complete": "#15803D",
     "partial": "#D97706",
+    "unavailable": "#DC2626",
     "unknown": "#6B7280",
+    "high_feasibility": "#15803D",
+    "feasible_with_minor_adjustments": "#0EA5E9",
+    "moderate_feasibility": "#D97706",
+    "low_feasibility": "#DC2626",
 }
 SWOT_BOXES = [
     ("strengths", "Strengths", "#ECFDF3", "#166534"),
@@ -94,6 +110,8 @@ def show_assessment(response: dict):
     feasibility = result.get("feasibility") or {}
     prediction = result.get("success_prediction") or {}
     swot = result.get("swot_analysis") or {}
+    categories = risk.get("categories") or {}
+    metrics = feasibility.get("assessment_metrics") or {}
 
     risk_level = risk.get("risk_level") or "unknown"
     risk_color = LEVEL_COLORS.get(risk_level, LEVEL_COLORS["unknown"])
@@ -102,113 +120,212 @@ def show_assessment(response: dict):
     probability = prediction.get("success_probability")
 
     st.markdown("<p class='va-section-label'>Assessment V2 · Decision overview</p>", unsafe_allow_html=True)
-    cols = st.columns(3)
-    with cols[0]:
-        score_card("Overall Risk Score", _score(risk.get("overall_risk_score")), risk_level.upper(), risk_color)
-        if risk.get("basis"):
-            st.caption(f"Basis: {risk['basis']}")
+
+    tab_overview, tab_risk, tab_feasibility, tab_swot = st.tabs([
+        "Overview",
+        "Risk Breakdown",
+        "Feasibility",
+        "SWOT Matrix",
+    ])
+
+    with tab_overview:
+        cols = st.columns(3)
+        with cols[0]:
+            with st.container(border=True):
+                donut_gauge_chart(
+                    "Overall Risk Score",
+                    risk.get("overall_risk_score"),
+                    risk_color,
+                    risk_level.replace("_", " ").upper(),
+                )
+        with cols[1]:
+            with st.container(border=True):
+                donut_gauge_chart(
+                    "Feasibility Score",
+                    feasibility.get("feasibility_score"),
+                    feasibility_color,
+                    feasibility_level.replace("_", " ").title(),
+                )
+        with cols[2]:
+            with st.container(border=True):
+                donut_gauge_chart(
+                    "Success Index (Heuristic)",
+                    probability,
+                    "#4F46E5",
+                    f"{prediction.get('label', 'unknown').title()} · Heuristic",
+                )
+
         if risk.get("overall_risk_score") is None:
-            reasons = risk.get("score_unavailable_reasons") or []
-            if reasons:
-                st.warning("Score unavailable: " + "; ".join(str(reason) for reason in reasons))
-        if risk.get("overall_risk_score") is not None:
-            st.progress(max(0.0, min(1.0, risk["overall_risk_score"] / 100)))
-    with cols[1]:
-        score_card("Feasibility Score", _score(feasibility.get("feasibility_score")), feasibility_level, feasibility_color)
-        if feasibility.get("feasibility_score") is not None:
-            st.progress(max(0.0, min(1.0, feasibility["feasibility_score"] / 100)))
-    with cols[2]:
-        score_card("Success Index", _score(probability), prediction.get("label", "unknown"), "#5146D8")
-        if probability is not None:
-            st.progress(max(0.0, min(1.0, probability / 100)))
+            missing_cats = []
+            for name, item in categories.items():
+                for m in (item or {}).get("missing_information") or []:
+                    missing_cats.append(f"{name.title()}: {m}")
+            coverage_pct = risk.get("scoring_coverage_pct")
+            reason_parts = []
+            if coverage_pct is not None:
+                reason_parts.append(f"risk coverage is {coverage_pct}%")
+            if missing_cats:
+                reason_parts.append("; ".join(missing_cats[:4]))
+            if reason_parts:
+                st.warning("Overall risk score unavailable — " + " · ".join(reason_parts))
 
-    if risk.get("scoring_coverage_pct") is not None or feasibility.get("scoring_coverage_pct") is not None:
-        st.caption(
-            f"Coverage · Risk: {risk.get('scoring_coverage_pct', 'N/A')}% · "
-            f"Feasibility: {feasibility.get('scoring_coverage_pct', 'N/A')}%"
-        )
+        if risk.get("scoring_coverage_pct") is not None or feasibility.get("scoring_coverage_pct") is not None:
+            st.caption(
+                f"Coverage · Risk: {risk.get('scoring_coverage_pct', 'N/A')}% · "
+                f"Feasibility: {feasibility.get('scoring_coverage_pct', 'N/A')}%"
+            )
 
-    st.subheader("Risk Categories")
-    categories = risk.get("categories") or {}
-    if not categories:
-        st.info("No risk categories were returned.")
-    for category, item in categories.items():
-        item = item or {}
-        color = LEVEL_COLORS.get(item.get("risk_level", "unknown"), LEVEL_COLORS["unknown"])
-        with st.container(border=True):
-            top = st.columns([1.2, .55, .8])
-            with top[0]:
-                st.markdown(f"**{html.escape(category.replace('_', ' ').title())}**")
-            with top[1]:
-                st.markdown(_badge(item.get("status"), STATUS_COLORS.get(item.get("status"), "#6B7280")), unsafe_allow_html=True)
-            with top[2]:
-                st.markdown(f"<strong style='color:{color}'>{_score(item.get('score'))} · {html.escape(str(item.get('risk_level', 'unknown')).title())}</strong>", unsafe_allow_html=True)
-                if item.get("basis"):
-                    st.caption(f"Basis: {item['basis']}")
-            if item.get("explanation"):
-                st.write(item["explanation"])
-            if isinstance(item.get("score"), (int, float)):
-                st.progress(max(0.0, min(1.0, float(item["score"]) / 100)))
-            if item.get("key_factors"):
-                st.markdown("**Key factors**")
-                for factor in item["key_factors"]:
+        if categories:
+            level_counts = Counter((item or {}).get("risk_level", "unknown").title() for item in categories.values())
+            basis_counts = Counter((item or {}).get("basis", "unknown").replace("_", " ").title() for item in categories.values())
+            d_left, d_right = st.columns(2)
+            with d_left:
+                with st.container(border=True):
+                    donut_breakdown_chart(
+                        "Risk Level Distribution (5 Categories)",
+                        list(level_counts.items()),
+                        color_map={
+                            "Low": "#15803D",
+                            "Moderate": "#D97706",
+                            "High": "#DC2626",
+                            "Critical": "#991B1B",
+                            "Unknown": "#6B7280",
+                        },
+                        height=225,
+                    )
+            with d_right:
+                with st.container(border=True):
+                    donut_breakdown_chart(
+                        "Evidence Basis Mix",
+                        list(basis_counts.items()),
+                        color_map={
+                            "Sourced": "#15803D",
+                            "User Provided": "#0284C7",
+                            "Estimated": "#D97706",
+                            "Unknown": "#6B7280",
+                        },
+                        height=225,
+                    )
+
+        if prediction.get("explanation"):
+            with st.container(border=True):
+                st.subheader("Success Index (Heuristic)")
+                st.write(prediction["explanation"])
+                st.caption(f"Coverage: {prediction.get('coverage_status', 'unknown')} · Heuristic indicator, not a calibrated probability")
+
+        missing = result.get("missing_information") or []
+        assumptions = result.get("assumptions") or []
+        left, right = st.columns(2)
+        with left:
+            with st.container(border=True):
+                st.subheader("Information Needed")
+                for item in missing or ["None identified"]:
+                    st.markdown(f"- {item}")
+        with right:
+            with st.container(border=True):
+                st.subheader("Assumptions")
+                for item in assumptions or ["None identified"]:
+                    st.markdown(f"- {item}")
+
+    with tab_risk:
+        if not categories:
+            st.info("No risk categories were returned.")
+        else:
+            with st.container(border=True):
+                horizontal_score_bars(
+                    "Risk Scores by Category (0–100, lower is better)",
+                    [
+                        (
+                            cat.replace("_", " ").title(),
+                            (item or {}).get("score"),
+                            LEVEL_COLORS.get((item or {}).get("risk_level", "unknown"), LEVEL_COLORS["unknown"]),
+                            f"{(item or {}).get('risk_level', 'unknown').title()} ({(item or {}).get('status', 'unknown')})",
+                        )
+                        for cat, item in categories.items()
+                    ],
+                    max_value=100,
+                    height=220,
+                )
+            for category, item in categories.items():
+                item = item or {}
+                color = LEVEL_COLORS.get(item.get("risk_level", "unknown"), LEVEL_COLORS["unknown"])
+                with st.container(border=True):
+                    top = st.columns([1.2, 0.75, 0.8])
+                    with top[0]:
+                        st.markdown(f"**{html.escape(category.replace('_', ' ').title())}**")
+                    with top[1]:
+                        status_html = _badge(item.get("status"), STATUS_COLORS.get(item.get("status"), "#6B7280"))
+                        basis_html = f" {evidence_badge(item['basis'])}" if item.get("basis") else ""
+                        st.markdown(f"{status_html}{basis_html}", unsafe_allow_html=True)
+                    with top[2]:
+                        st.markdown(
+                            f"<strong style='color:{color}'>{_score(item.get('score'))} · "
+                            f"{html.escape(str(item.get('risk_level', 'unknown')).title())}</strong>",
+                            unsafe_allow_html=True,
+                        )
+                    if item.get("explanation"):
+                        st.write(item["explanation"])
+                    if isinstance(item.get("score"), (int, float)):
+                        st.progress(max(0.0, min(1.0, float(item["score"]) / 100)))
+                    if item.get("key_factors"):
+                        st.markdown("**Key factors**")
+                        for factor in item["key_factors"]:
+                            st.markdown(f"- {factor}")
+                    if item.get("missing_information"):
+                        st.caption("Missing: " + ", ".join(item["missing_information"]))
+
+        if risk.get("key_risk_factors"):
+            with st.container(border=True):
+                st.subheader("Key Risk Factors")
+                for factor in risk["key_risk_factors"]:
                     st.markdown(f"- {factor}")
-            if item.get("missing_information"):
-                st.caption("Missing: " + ", ".join(item["missing_information"]))
 
-    if risk.get("key_risk_factors"):
-        st.subheader("Key Risk Factors")
-        for factor in risk["key_risk_factors"]:
-            st.markdown(f"- {factor}")
+    with tab_feasibility:
+        if metrics:
+            with st.container(border=True):
+                horizontal_score_bars(
+                    "Feasibility Metrics (0–100, higher is better)",
+                    [
+                        (
+                            metric.replace("_", " ").title(),
+                            (item or {}).get("score"),
+                            "#10B981" if ((item or {}).get("score") or 0) >= 65 else ("#D97706" if ((item or {}).get("score") or 0) >= 40 else "#DC2626"),
+                            str((item or {}).get("status", "unknown")).replace("_", " ").title(),
+                        )
+                        for metric, item in metrics.items()
+                    ],
+                    max_value=100,
+                    height=205,
+                )
+        for metric, item in metrics.items():
+            item = item or {}
+            with st.container(border=True):
+                st.markdown(f"**{html.escape(metric.replace('_', ' ').title())}**")
+                metric_cols = st.columns([0.25, 0.75])
+                with metric_cols[0]:
+                    st.markdown(f"<div class='va-score-value' style='font-size:1.75rem'>{_score(item.get('score'))}</div>", unsafe_allow_html=True)
+                with metric_cols[1]:
+                    st.markdown(_badge(item.get("status"), STATUS_COLORS.get(item.get("status"), "#6B7280")), unsafe_allow_html=True)
+                    if isinstance(item.get("score"), (int, float)):
+                        st.progress(max(0.0, min(1.0, float(item["score"]) / 100)))
+                    if item.get("explanation"):
+                        st.write(item["explanation"])
+                    if item.get("missing_information"):
+                        st.caption("Missing: " + ", ".join(item["missing_information"]))
+        if feasibility.get("aggregation_note"):
+            st.caption(feasibility["aggregation_note"])
 
-    st.subheader("Feasibility Metrics")
-    metrics = feasibility.get("assessment_metrics") or {}
-    for metric, item in metrics.items():
-        item = item or {}
-        with st.container(border=True):
-            st.markdown(f"**{html.escape(metric.replace('_', ' ').title())}**")
-            metric_cols = st.columns([.25, .75])
-            with metric_cols[0]:
-                st.markdown(f"<div class='va-score-value' style='font-size:1.6rem'>{_score(item.get('score'))}</div>", unsafe_allow_html=True)
-            with metric_cols[1]:
-                st.markdown(_badge(item.get("status"), STATUS_COLORS.get(item.get("status"), "#6B7280")), unsafe_allow_html=True)
-                if isinstance(item.get("score"), (int, float)):
-                    st.progress(max(0.0, min(1.0, float(item["score"]) / 100)))
-                if item.get("explanation"):
-                    st.write(item["explanation"])
-                if item.get("missing_information"):
-                    st.caption("Missing: " + ", ".join(item["missing_information"]))
-
-    if feasibility.get("aggregation_note"):
-        st.caption(feasibility["aggregation_note"])
-
-    st.subheader("SWOT Analysis")
-    swot_cols = st.columns(2)
-    for index, (key, label, bg, fg) in enumerate(SWOT_BOXES):
-        with swot_cols[index % 2]:
-            _swot_card(label, swot.get(key), bg, fg)
-        if index == 1:
-            swot_cols = st.columns(2)
-
-    if prediction.get("explanation"):
-        with st.container(border=True):
-            st.subheader("Success Prediction")
-            st.write(prediction["explanation"])
-            st.caption(f"Coverage: {prediction.get('coverage_status', 'unknown')} · Not a calibrated probability")
-
-    missing = result.get("missing_information") or []
-    assumptions = result.get("assumptions") or []
-    left, right = st.columns(2)
-    with left:
-        with st.container(border=True):
-            st.subheader("Information Needed")
-            for item in missing or ["None identified"]:
-                st.markdown(f"- {item}")
-    with right:
-        with st.container(border=True):
-            st.subheader("Assumptions")
-            for item in assumptions or ["None identified"]:
-                st.markdown(f"- {item}")
+    with tab_swot:
+        swot_status = swot.get("status")
+        if swot_status in {"partial", "unavailable"}:
+            limit_text = swot.get("limitation") or "Some SWOT points could not be generated from the current evidence."
+            st.warning(f"SWOT status: {swot_status.title()} — {limit_text}")
+        swot_cols = st.columns(2)
+        for index, (key, label, bg, fg) in enumerate(SWOT_BOXES):
+            with swot_cols[index % 2]:
+                _swot_card(label, swot.get(key), bg, fg)
+            if index == 1:
+                swot_cols = st.columns(2)
 
     metadata = result.get("assessment_metadata") or {}
     st.caption(
