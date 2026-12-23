@@ -1,27 +1,38 @@
-# Local environment and secrets
+# Secrets and local environment (copy .env.example to .env)
 .env
 .env.*
 !.env.example
 
-# Python virtual environments
+# Virtual environments
 .venv/
 venv/
 env/
-.vscode/
 
-# Python bytecode and test caches
+# Python bytecode, caches and coverage
 __pycache__/
 *.py[cod]
 .pytest_cache/
-*.pyc
-*.pyo
+.coverage
+htmlcov/
 
-# Build and packaging artifacts
+# Build and packaging output
 build/
 dist/
 *.egg-info/
 
+# Editors and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
 
-.agents
-.rederive
+# Logs and generated reports
+*.log
+*-assessment-*.pdf
+
+# Tool folders not part of the project
+.agents/
+.rederive/
 skills-lock.json
+node_modules/
+package-lock.json
