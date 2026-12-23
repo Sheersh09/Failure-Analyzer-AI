@@ -7,11 +7,11 @@ from sqlalchemy import create_engine
 from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import sessionmaker
 
-from database import get_db
-from models import Base, MarketAnalysis, Project, ProjectAssessment
-from routers.assessments import router
-from schemas import SWOTAnalysis
-from services import assessment_service, feasibility, swot
+from backend.database import get_db
+from backend.models import Base, MarketAnalysis, Project, ProjectAssessment
+from backend.routers.assessments import router
+from backend.schemas import SWOTAnalysis
+from backend.services import assessment_service, feasibility, swot
 
 
 @pytest.fixture

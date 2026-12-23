@@ -1,10 +1,10 @@
 import importlib
 from types import SimpleNamespace
 
-from services import gemini_service
-research_module = importlib.import_module("services.milestone3_agents.research_agent")
-from services.milestone3_agents.graph import build_agent_graph
-from services.milestone3_agents.research_agent import research_agent
+from backend.services import gemini_service
+research_module = importlib.import_module("backend.services.milestone3_agents.research_agent")
+from backend.services.milestone3_agents.graph import build_agent_graph
+from backend.services.milestone3_agents.research_agent import research_agent
 
 
 def _market():

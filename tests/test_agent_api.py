@@ -5,11 +5,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
-from database import get_db
-from routers import agents
-from schemas_agents import AgentQuestionResponse
-from services.agent_context import AgentContextError
-from services.agent_service import AgentExecutionError
+from backend.database import get_db
+from backend.routers import agents
+from backend.schemas_agents import AgentQuestionResponse
+from backend.services.agent_context import AgentContextError
+from backend.services.agent_service import AgentExecutionError
 
 
 @pytest.fixture

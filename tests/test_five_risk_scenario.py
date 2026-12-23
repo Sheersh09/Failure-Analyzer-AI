@@ -2,7 +2,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from services.mitigation_service import generate_mitigations
+from backend.services.mitigation_service import generate_mitigations
 from tests.sample_data import (
     MARKET_DATA,
     PROJECT_DATA,
@@ -170,7 +170,7 @@ def five_risk_response() -> str:
 
 def test_all_five_risks_receive_mitigations():
     with patch(
-        "services.mitigation_service.get_client",
+        "backend.services.mitigation_service.get_client",
         return_value=fake_client(five_risk_response()),
     ):
         result = generate_mitigations(

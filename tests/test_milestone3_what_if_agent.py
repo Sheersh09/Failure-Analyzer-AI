@@ -1,10 +1,10 @@
 from copy import deepcopy
 import importlib
 
-from services.milestone3_agents import build_agent_graph
-agent_module = importlib.import_module("services.milestone3_agents.what_if_agent")
-from services.milestone3_agents.what_if_agent import what_if_agent
-from services.feasibility import calculate_feasibility_v2, calculate_risk_v2, calculate_success_prediction
+from backend.services.milestone3_agents import build_agent_graph
+agent_module = importlib.import_module("backend.services.milestone3_agents.what_if_agent")
+from backend.services.milestone3_agents.what_if_agent import what_if_agent
+from backend.services.feasibility import calculate_feasibility_v2, calculate_risk_v2, calculate_success_prediction
 
 
 def _market():

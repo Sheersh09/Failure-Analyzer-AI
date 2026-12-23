@@ -3,8 +3,8 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from routers.milestone3 import build_assessment_data
-from services.mitigation_service import generate_mitigations
+from backend.routers.milestone3 import build_assessment_data
+from backend.services.mitigation_service import generate_mitigations
 
 
 def _risk_category(*, score=None, status="insufficient_information"):
@@ -154,7 +154,7 @@ def test_v2_mitigations_cover_category_keys():
     )
 
     with patch(
-        "services.mitigation_service.get_client",
+        "backend.services.mitigation_service.get_client",
         return_value=fake_client,
     ):
         result = generate_mitigations(

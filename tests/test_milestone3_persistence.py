@@ -9,15 +9,15 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from database import get_db
-from models import (
+from backend.database import get_db
+from backend.models import (
     Base,
     MarketAnalysis,
     Milestone3AIResult,
     Project,
     ProjectAssessmentV2,
 )
-from routers import milestone3
+from backend.routers import milestone3
 from tests.test_milestone3_v2 import v2_assessment_payload
 
 

@@ -7,9 +7,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from models import MarketAnalysis, Project, ProjectAssessmentV2
-from schemas import ProjectCreate
-from services.agent_context import AgentContextError, load_agent_context
+from backend.models import MarketAnalysis, Project, ProjectAssessmentV2
+from backend.schemas import ProjectCreate
+from backend.services.agent_context import AgentContextError, load_agent_context
 
 
 @pytest.fixture

@@ -5,8 +5,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from database import get_db
-from routers import projects
+from backend.database import get_db
+from backend.routers import projects
 
 
 @pytest.fixture

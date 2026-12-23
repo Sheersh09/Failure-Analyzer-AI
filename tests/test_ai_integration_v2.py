@@ -2,9 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 from google.genai.errors import APIError
-from models import Project
-from services import assessment_service, feasibility, gemini_service
-from services.ai_models import MarketAnalysisV2
+from backend.models import Project
+from backend.services import assessment_service, feasibility, gemini_service
+from backend.services.ai_models import MarketAnalysisV2
 
 
 def test_grounding_metadata_becomes_source_records_and_queries():
@@ -273,7 +273,7 @@ def test_grounding_excerpts_are_assigned_to_their_candidate_source():
 
 
 def test_evidence_findings_require_sources_only_when_source_verified():
-    from services.ai_models import CompetitorComparison, EvidenceFinding
+    from backend.services.ai_models import CompetitorComparison, EvidenceFinding
 
     with pytest.raises(ValueError, match="source"):
         EvidenceFinding(title="Market opportunity", description="External estimate", evidence_status="source_verified")
@@ -286,7 +286,7 @@ def test_evidence_findings_require_sources_only_when_source_verified():
 
 
 def test_domain_signal_validation_accepts_supported_and_evidence_free_unknown():
-    from services.ai_models import DomainSignal
+    from backend.services.ai_models import DomainSignal
 
     supported = DomainSignal(level="medium", rationale="Source describes technical integration.",
                              evidence_status="source_verified", source_ids=["S1"])
@@ -297,7 +297,7 @@ def test_domain_signal_validation_accepts_supported_and_evidence_free_unknown():
 
 @pytest.mark.parametrize("rationale", [None, "", "   "])
 def test_classified_domain_signal_requires_a_rationale(rationale):
-    from services.ai_models import DomainSignal
+    from backend.services.ai_models import DomainSignal
 
     kwargs = {"level": "high", "evidence_status": "user_provided"}
     if rationale is not None:
@@ -307,7 +307,7 @@ def test_classified_domain_signal_requires_a_rationale(rationale):
 
 
 def test_domain_signal_rejects_invalid_level_and_unsourced_verified_status():
-    from services.ai_models import DomainSignal
+    from backend.services.ai_models import DomainSignal
 
     with pytest.raises(ValueError):
         DomainSignal(level="extreme", rationale="Unsupported level", evidence_status="user_provided")
@@ -343,7 +343,7 @@ def test_sourced_qualitative_estimate_is_preserved_with_its_registry_reference()
 
 
 def test_growth_direction_and_saturation_require_sourced_context():
-    from services.ai_models import CompetitorAnalysisV2, GrowthTrendsV2
+    from backend.services.ai_models import CompetitorAnalysisV2, GrowthTrendsV2
 
     with pytest.raises(ValueError, match="require evidence status"):
         GrowthTrendsV2(trend_direction="high_growth")
@@ -378,7 +378,7 @@ def test_estimated_market_inputs_score_market_and_competitive_advantage():
 
 
 def test_model_competitors_and_user_competitors_stay_separate():
-    from services.ai_models import CompetitorAnalysisV2
+    from backend.services.ai_models import CompetitorAnalysisV2
     market = CompetitorAnalysisV2(status="partial", competitors=[{"name": "AI suggestion", "competitor_type": "DIRECT"}],
                                   user_provided_competitors=["User company"])
     assert market.competitors[0].verification_status == "unverified"
@@ -386,7 +386,7 @@ def test_model_competitors_and_user_competitors_stay_separate():
 
 
 def test_estimated_domain_signal_can_be_unreferenced_but_unknown_ids_are_rejected():
-    from services.ai_models import DomainSignal
+    from backend.services.ai_models import DomainSignal
 
     assert DomainSignal(level="medium", rationale="Estimated regulatory exposure.", evidence_status="estimate").level == "medium"
     payload = _valid_market_payload()
@@ -420,7 +420,7 @@ def test_estimated_signals_score_technical_operational_and_success_index():
 
 
 def test_supported_historical_and_forecast_observations_remain_distinct():
-    from services.ai_models import GrowthObservation
+    from backend.services.ai_models import GrowthObservation
 
     actual = GrowthObservation(year=2023, classification="historical_actual", source_ids=["S1"])
     forecast = GrowthObservation(year=2026, classification="forecast", source_ids=["S1"])
@@ -498,7 +498,7 @@ def test_market_size_needs_customers_price_and_currency():
 
 
 def test_market_estimate_allows_unreferenced_estimates_and_low_high_bounds():
-    from services.ai_models import MarketEstimate
+    from backend.services.ai_models import MarketEstimate
     estimate = MarketEstimate(value=50, value_low=40, value_high=60, currency="INR",
                               methodology="target customers x yearly price x adoption share",
                               evidence_status="estimate")
@@ -749,7 +749,7 @@ def test_user_competitor_conflict_requires_sourced_research():
 
 
 def test_swot_v2_uses_valid_market_source_references(monkeypatch):
-    from services import swot as swot_service
+    from backend.services import swot as swot_service
 
     points = [{"text": f"Project detail {index}", "evidence_refs": ["S1"], "evidence_status": "source_verified"}
               for index in range(3)]
@@ -766,7 +766,7 @@ def test_swot_v2_uses_valid_market_source_references(monkeypatch):
 
 
 def test_swot_v2_downgrades_source_verified_points_without_refs(monkeypatch):
-    from services import swot as swot_service
+    from backend.services import swot as swot_service
 
     point = {"text": "Unsupported claim", "evidence_refs": [], "evidence_status": "source_verified"}
     response = {name: [dict(point) for _ in range(3)] for name in ("strengths", "weaknesses", "opportunities", "threats")}
@@ -780,7 +780,7 @@ def test_swot_v2_downgrades_source_verified_points_without_refs(monkeypatch):
 
 
 def test_swot_v2_strips_unknown_refs_and_downgrades_only_the_affected_item(monkeypatch):
-    from services import swot as swot_service
+    from backend.services import swot as swot_service
 
     point = {"text": "Claim", "evidence_refs": ["FAKE"], "evidence_status": "source_verified"}
     response = {name: [dict(point) for _ in range(3)] for name in ("strengths", "weaknesses", "opportunities", "threats")}
@@ -794,7 +794,7 @@ def test_swot_v2_strips_unknown_refs_and_downgrades_only_the_affected_item(monke
 
 
 def test_old_market_and_assessment_json_still_load(monkeypatch):
-    from services.ai_models import AssessmentV2
+    from backend.services.ai_models import AssessmentV2
     project = SimpleNamespace(id=4, project_type="Startup", runway_months=18, target_launch_months=6,
                               current_stage="MVP", team_size=2, team_roles_covered=["Engineering"],
                               founder_commitment="Full-time", competitors_status="unknown", known_competitors=[])
@@ -877,7 +877,7 @@ def _swot_points(count, prefix="Point"):
 
 
 def test_swot_v2_drops_invalid_points_and_cuts_to_five(monkeypatch):
-    from services import swot as swot_service
+    from backend.services import swot as swot_service
 
     response = {name: _swot_points(7) for name in ("strengths", "weaknesses", "opportunities", "threats")}
     response["threats"] = _swot_points(3) + ["bare string", {"text": " "}, {"text": "Bad status", "evidence_status": "fact"}]
@@ -893,7 +893,7 @@ def test_swot_v2_drops_invalid_points_and_cuts_to_five(monkeypatch):
 
 
 def test_swot_v2_retries_once_when_a_quadrant_is_short(monkeypatch):
-    from services import swot as swot_service
+    from backend.services import swot as swot_service
 
     short = {name: _swot_points(4) for name in ("strengths", "weaknesses", "opportunities", "threats")}
     short["weaknesses"] = _swot_points(1)
@@ -907,7 +907,7 @@ def test_swot_v2_retries_once_when_a_quadrant_is_short(monkeypatch):
 
 
 def test_swot_v2_reports_partial_after_failed_retry_and_raises_when_empty(monkeypatch):
-    from services import swot as swot_service
+    from backend.services import swot as swot_service
 
     short = {name: _swot_points(3) for name in ("strengths", "weaknesses", "opportunities", "threats")}
     short["threats"] = _swot_points(2)
@@ -923,7 +923,7 @@ def test_swot_v2_reports_partial_after_failed_retry_and_raises_when_empty(monkey
 
 
 def test_swot_v2_context_preserves_market_sources_for_references():
-    from services.swot import _market_context
+    from backend.services.swot import _market_context
 
     market = _valid_market_payload()
     market.update({"schema_version": "2.0", "quality_metadata": {

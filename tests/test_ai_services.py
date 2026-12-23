@@ -4,11 +4,11 @@ from unittest.mock import patch
 
 import pytest
 
-from services.mitigation_service import (
+from backend.services.mitigation_service import (
     MitigationServiceError,
     generate_mitigations,
 )
-from services.recommendation_service import (
+from backend.services.recommendation_service import (
     RecommendationServiceError,
     generate_recommendations,
 )
@@ -194,7 +194,7 @@ def mitigation_response() -> str:
 
 def test_generate_recommendations_returns_valid_result():
     with patch(
-        "services.recommendation_service.get_client",
+        "backend.services.recommendation_service.get_client",
         return_value=fake_client(recommendation_response()),
     ):
         result = generate_recommendations(
@@ -221,7 +221,7 @@ def test_generate_recommendations_returns_valid_result():
 
 def test_generate_recommendations_rejects_invalid_json():
     with patch(
-        "services.recommendation_service.get_client",
+        "backend.services.recommendation_service.get_client",
         return_value=fake_client("not valid json"),
     ):
         with pytest.raises(RecommendationServiceError):
@@ -234,7 +234,7 @@ def test_generate_recommendations_rejects_invalid_json():
 
 def test_generate_recommendations_rejects_missing_category():
     with patch(
-        "services.recommendation_service.get_client",
+        "backend.services.recommendation_service.get_client",
         return_value=fake_client(
             incomplete_recommendation_response()
         ),
@@ -249,7 +249,7 @@ def test_generate_recommendations_rejects_missing_category():
 
 def test_generate_mitigations_covers_all_risks_and_sorts_priority():
     with patch(
-        "services.mitigation_service.get_client",
+        "backend.services.mitigation_service.get_client",
         return_value=fake_client(mitigation_response()),
     ):
         result = generate_mitigations(
@@ -287,7 +287,7 @@ def test_generate_mitigations_rejects_missing_risk():
     )
 
     with patch(
-        "services.mitigation_service.get_client",
+        "backend.services.mitigation_service.get_client",
         return_value=fake_client(incomplete_response),
     ):
         with pytest.raises(MitigationServiceError):
@@ -308,7 +308,7 @@ def test_generate_mitigations_returns_empty_for_valid_no_risks():
     }
 
     with patch(
-        "services.mitigation_service.get_client",
+        "backend.services.mitigation_service.get_client",
         return_value=fake_client(
             json.dumps({"mitigations": []})
         ),

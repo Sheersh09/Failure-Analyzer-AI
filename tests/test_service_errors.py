@@ -3,11 +3,11 @@ from unittest.mock import patch
 
 import pytest
 
-from services.mitigation_service import (
+from backend.services.mitigation_service import (
     MitigationServiceError,
     generate_mitigations,
 )
-from services.recommendation_service import (
+from backend.services.recommendation_service import (
     RecommendationServiceError,
     generate_recommendations,
 )
@@ -30,7 +30,7 @@ def fake_client(response_text: str):
 
 def test_recommendation_timeout_is_classified():
     with patch(
-        "services.recommendation_service.get_client",
+        "backend.services.recommendation_service.get_client",
         side_effect=TimeoutError(),
     ):
         with pytest.raises(
@@ -47,7 +47,7 @@ def test_recommendation_timeout_is_classified():
 
 def test_recommendation_missing_configuration_is_classified():
     with patch(
-        "services.recommendation_service.get_client",
+        "backend.services.recommendation_service.get_client",
         side_effect=RuntimeError(
             "GEMINI_API_KEY is not set. Add it to .env."
         ),
@@ -66,7 +66,7 @@ def test_recommendation_missing_configuration_is_classified():
 
 def test_mitigation_empty_response_is_classified():
     with patch(
-        "services.mitigation_service.get_client",
+        "backend.services.mitigation_service.get_client",
         return_value=fake_client(""),
     ):
         with pytest.raises(
@@ -83,7 +83,7 @@ def test_mitigation_empty_response_is_classified():
 
 def test_mitigation_invalid_json_is_classified():
     with patch(
-        "services.mitigation_service.get_client",
+        "backend.services.mitigation_service.get_client",
         return_value=fake_client("invalid json"),
     ):
         with pytest.raises(

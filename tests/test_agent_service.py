@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from services import agent_service
+from backend.services import agent_service
 
 
 @pytest.fixture
@@ -102,7 +102,7 @@ def test_real_research_graph_reuses_existing_evidence(
     monkeypatch,
 ):
     research_module = importlib.import_module(
-        "services.milestone3_agents.research_agent"
+        "backend.services.milestone3_agents.research_agent"
     )
 
     def must_not_call_external_search(*args, **kwargs):

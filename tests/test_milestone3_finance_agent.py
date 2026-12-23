@@ -1,9 +1,9 @@
 import importlib
 
-finance_module = importlib.import_module("services.milestone3_agents.finance_agent")
-from services.milestone3_agents import build_agent_graph
-from services.milestone3_agents.finance_agent import finance_agent
-from services.milestone3_agents.shared import FinanceOutput
+finance_module = importlib.import_module("backend.services.milestone3_agents.finance_agent")
+from backend.services.milestone3_agents import build_agent_graph
+from backend.services.milestone3_agents.finance_agent import finance_agent
+from backend.services.milestone3_agents.shared import FinanceOutput
 
 
 def test_finance_calculates_runway_to_launch_shortfall_and_surplus():

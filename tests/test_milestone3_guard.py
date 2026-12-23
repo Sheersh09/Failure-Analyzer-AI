@@ -1,5 +1,5 @@
-from services.milestone3_agents.graph import build_agent_graph
-from services.milestone3_agents.shared import FinanceOutput, ResearchOutput, WhatIfOutput, guard_node
+from backend.services.milestone3_agents.graph import build_agent_graph
+from backend.services.milestone3_agents.shared import FinanceOutput, ResearchOutput, WhatIfOutput, guard_node
 
 
 def _base(output, selected="finance", **extra):
@@ -96,8 +96,8 @@ def test_guard_keeps_agent_failures_as_controlled_errors():
 
 def test_graph_routes_all_agents_through_guard(monkeypatch):
     import importlib
-    from services.milestone3_agents.shared import ResearchOutput
-    research_module = importlib.import_module("services.milestone3_agents.research_agent")
+    from backend.services.milestone3_agents.shared import ResearchOutput
+    research_module = importlib.import_module("backend.services.milestone3_agents.research_agent")
 
     monkeypatch.setattr(research_module, "research_agent", lambda *_: ResearchOutput(
         answer="No sourced facts.", missing_information=["Relevant research"],

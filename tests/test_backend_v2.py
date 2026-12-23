@@ -10,15 +10,15 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from database import get_db
-from models import (
+from backend.database import get_db
+from backend.models import (
     Base,
     MarketAnalysis,
     Project,
     ProjectAssessmentV2,
 )
-from routers import analysis, assessments
-from services.ai_models import AssessmentV2
+from backend.routers import analysis, assessments
+from backend.services.ai_models import AssessmentV2
 
 
 # SQLite test support only. PostgreSQL still uses JSONB.
@@ -438,7 +438,7 @@ def test_unavailable_market_analysis_is_saved_as_failed(
 ):
     from types import SimpleNamespace
 
-    from services.gemini_service import _empty_analysis
+    from backend.services.gemini_service import _empty_analysis
 
     client, session, project_id = setup
 

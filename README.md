@@ -37,7 +37,7 @@ Prerequisites: Python 3.10 or newer, PostgreSQL, and a Gemini API key. Create th
 3. Start the API:
 
    ```powershell
-   .\.venv\Scripts\python.exe -m uvicorn main:app --reload
+   .\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload
    ```
 
 4. In a second terminal, start the dashboard:
@@ -130,16 +130,18 @@ The tests mock Gemini calls and use SQLite-backed fixtures for database tests; t
 ## Project structure
 
 ```text
-frontend/       Streamlit dashboard and views
-routers/        FastAPI route handlers
-services/       Analysis, scoring, generation, and agent workflows
-migrations/     Versioned PostgreSQL schema changes
-ML/             ML risk model: dataset generator, training script, trained model
-docs/           Scoring rubric
-tests/          Pytest suite
-main.py         FastAPI application and startup
-models.py       SQLAlchemy project and analysis models
-schemas*.py     Request and response models
+backend/                 FastAPI backend
+  main.py                App entry point and startup
+  database.py            Database connection and sessions
+  models*.py             SQLAlchemy models
+  schemas*.py            Request and response models
+  routers/               API route handlers
+  services/              Market analysis, scoring, SWOT, ML, recommendations, agents, PDF report
+frontend/                Streamlit dashboard and views
+ml/                      ML risk model: dataset generator, training script, trained model
+migrations/              Versioned PostgreSQL schema changes
+docs/                    Scoring rubric
+tests/                   Pytest suite
 ```
 
 ## Further reading

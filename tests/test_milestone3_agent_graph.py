@@ -1,5 +1,5 @@
-from services.milestone3_agents import build_agent_graph
-from services.milestone3_agents.shared import load_context
+from backend.services.milestone3_agents import build_agent_graph
+from backend.services.milestone3_agents.shared import load_context
 
 
 def test_load_context_copies_supplied_context_and_selection():
@@ -44,7 +44,7 @@ def test_selected_finance_does_not_switch_for_research_keywords():
 
 def test_selected_research_does_not_switch_for_finance_keywords(monkeypatch):
     import importlib
-    research = importlib.import_module("services.milestone3_agents.research_agent")
+    research = importlib.import_module("backend.services.milestone3_agents.research_agent")
     monkeypatch.setattr(research, "research_question", lambda *_: (_ for _ in ()).throw(AssertionError("out-of-scope generation executed")))
     result = build_agent_graph().invoke({"agent": "research", "question": "Does my runway cover launch?",
         "project_context": {}})

@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from schemas_roadmap import RoadmapContent
-from services import roadmap_service
+from backend.schemas_roadmap import RoadmapContent
+from backend.services import roadmap_service
 
 
 def valid_roadmap():

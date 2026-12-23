@@ -1,6 +1,6 @@
 # Scoring Rubric v1.0
 
-This documents the current deterministic implementation in `services/feasibility.py`. Scores are heuristics, not validated predictions. Higher risk scores mean more risk; higher feasibility scores mean more feasibility. Round factor averages and aggregates with `int(value + 0.5)`. Missing or unsupported inputs are excluded, never scored as zero.
+This documents the current deterministic implementation in `backend/services/feasibility.py`. Scores are heuristics, not validated predictions. Higher risk scores mean more risk; higher feasibility scores mean more feasibility. Round factor averages and aggregates with `int(value + 0.5)`. Missing or unsupported inputs are excluded, never scored as zero.
 
 ## Risk
 
